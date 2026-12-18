@@ -7,7 +7,7 @@
 //! * [`redirect`] – system-wide capture of DNS traffic into the filter (Linux)
 //!
 //! Driving adapters (call into the core):
-//! * [`dns`]     – UDP/TCP DNS filter proxy, TUN packet filter (Android VPN)
+//! * [`dns`]     – UDP/TCP DNS filter proxy and client
 //! * [`control`] – local JSON control socket + `RemoteShield` client
 
 pub mod control;

@@ -5,8 +5,8 @@
 <h1 align="center">PrivacyShield</h1>
 
 <p align="center">
-  <b>Blocca la telemetria e le richieste verso servizi esterni dei modelli AI locali e dei loro tool.</b><br>
-  Filtraggio DNS, hosts file e firewall in locale, con livelli selezionabili, telemetria in tempo reale e una mini finestrella sempre in primo piano.
+  <b>Blocks telemetry and outbound requests to external services from locally-run AI models and their tools.</b><br>
+  Local DNS filtering, hosts file and firewall enforcement, selectable blocking levels, live telemetry and a tiny always-on-top widget.
 </p>
 
 <p align="center">
@@ -18,45 +18,43 @@
 
 ---
 
-## Perché
+## Why
 
-Un modello che gira in locale non è necessariamente offline: app, CLI, runtime e agenti possono contattare
-telemetria, cloud dei vendor, servizi di tracing che salvano i prompt, endpoint di esfiltrazione o i metadata
-del cloud. PrivacyShield mette un filtro **locale** davanti a queste richieste e ti mostra cosa viene bloccato,
-mentre accade.
+A model running locally is not necessarily offline: apps, CLIs, runtimes and agents can still contact vendor
+telemetry, cloud endpoints, prompt-logging tracing services, exfiltration endpoints or cloud metadata services.
+PrivacyShield puts a **local** filter in front of those requests and shows you what gets blocked as it happens.
 
-- **Nessun dato esce dal tuo computer**: PrivacyShield non ha telemetria propria, non chiama casa e non invia
-  statistiche. Tutto resta su `127.0.0.1`.
-- **669 regole di dominio + 19 regole IP** integrate, ognuna con motivo e fonte quando disponibile
-  (vedi [`data/rules.toml`](data/rules.toml) e [`docs/RESEARCH.md`](docs/RESEARCH.md)).
-- **4 livelli cumulativi** + **15 categorie** attivabili singolarmente, allow-list e block-list personali.
-- **Telemetria in tempo reale** dentro l'app: feed live dei blocchi, destinazioni più bloccate e blocchi
-  più pericolosi (per categoria e rischio).
-- **Mini widget** sempre in primo piano: compare quando l'app va dietro ad altre finestre o viene minimizzata.
-- **Servizio di sistema** per proteggere l'intero computer anche con l'app chiusa, con tamper protection.
-- **Multi-piattaforma**: Linux, Windows, macOS e Android.
+- **No data leaves your computer**: PrivacyShield has no telemetry of its own, never phones home and sends no
+  analytics. Everything stays on `127.0.0.1`.
+- **669 domain rules + 19 IP rules** built in, each with a reason and, where available, a source
+  (see [`data/rules.toml`](data/rules.toml) and [`docs/RESEARCH.md`](docs/RESEARCH.md)).
+- **4 cumulative levels** + **15 individually toggleable categories**, plus personal allow-list and block-list.
+- **Live telemetry** inside the app: live feed of blocked requests, most-blocked destinations and worst blocked
+  destinations (by category and risk).
+- **Mini widget** always on top: appears when the app moves behind other windows or is minimized.
+- **System service** that protects the whole computer even while the app is closed, with tamper protection.
+- **Cross-platform**: Linux, Windows and macOS.
 
 ---
 
-## Piattaforme e pacchetti
+## Platforms and packages
 
-| Piattaforma | Formati | Meccanismi |
+| Platform | Formats | Mechanisms |
 |---|---|---|
-| **Linux** | `.deb`, `.AppImage`, `.snap`, `.tar.gz` | filtro DNS locale + hosts file + nftables + systemd |
-| **Windows** | `.exe` portable, `.zip` | filtro DNS locale + hosts file + Windows Firewall |
-| **macOS** | `.dmg` universal (Intel + Apple Silicon), `.app` | filtro DNS locale + hosts file + pf |
-| **Android** | `.apk` | VPN locale solo-DNS (nessun root), overlay flottante, tile Quick Settings |
+| **Linux** | `.deb`, `.AppImage`, `.snap`, `.tar.gz` | local DNS filter + hosts file + nftables + systemd |
+| **Windows** | portable `.exe`, `.zip` | local DNS filter + hosts file + Windows Firewall |
+| **macOS** | universal `.dmg` (Intel + Apple Silicon), `.app` | local DNS filter + hosts file + pf |
 
-Gli artefatti vengono compilati dalla CI a ogni release: vedi
-[**Releases**](https://github.com/DanielRossi1/PrivacyShield/releases) e `SHA256SUMS.txt`.
+All artifacts are built by CI on every release: see
+[**Releases**](https://github.com/DanielRossi1/PrivacyShield/releases) and `SHA256SUMS.txt`.
 
-### Installazione rapida
+### Quick installation
 
-**Debian / Ubuntu / derivate**
+**Debian / Ubuntu / derivatives**
 
 ```bash
 sudo apt install ./privacyshield_0.1.0_amd64.deb
-# Per attivare il servizio di sistema con i permessi corretti:
+# To enable the system service with the right permissions:
 sudo privacyshield service install
 ```
 
@@ -69,11 +67,11 @@ chmod +x PrivacyShield-0.1.0-x86_64.AppImage
 
 **Snap**
 
-Lo snap usa `confinement: classic` perché deve poter gestire servizio, hosts file e regole firewall.
+The snap uses `confinement: classic` because it must manage the service, hosts file and firewall rules.
 
 ```bash
 sudo snap install --dangerous --classic ./PrivacyShield-0.1.0-amd64.snap
-privacyshield            # apre l'interfaccia
+privacyshield            # opens the interface
 ```
 
 **Tarball**
@@ -85,116 +83,108 @@ tar -xzf privacyshield-0.1.0-linux-x86_64.tar.gz
 
 **Windows**
 
-Avvia `PrivacyShield-0.1.0-windows-x86_64.exe` (portable). Per installare il servizio di sistema apri un
-prompt amministratore ed esegui `privacyshield.exe service install`. Il pacchetto `.zip` contiene l'eseguibile
-con l'icona Windows incorporata e il README.
+Run `PrivacyShield-0.1.0-windows-x86_64.exe` (portable). To install the system service, open an elevated
+command prompt and run `privacyshield.exe service install`. The `.zip` package contains the executable with the
+embedded Windows icon and the README.
 
 **macOS**
 
-Apri `PrivacyShield-0.1.0-macos-universal.dmg` e trascina `PrivacyShield.app` in Applicazioni. La build è
-firmata ad-hoc: se Gatekeeper la blocca, esegui una volta:
+Open `PrivacyShield-0.1.0-macos-universal.dmg` and drag `PrivacyShield.app` to Applications. The build is
+ad-hoc signed: if Gatekeeper blocks it, run once:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/PrivacyShield.app
 ```
 
-Per il servizio di sistema: apri l'app e premi **Enable system protection** (oppure
+For the system service, open the app and click **Enable system protection** (or run
 `sudo /Applications/PrivacyShield.app/Contents/MacOS/privacyshield service install`).
-
-**Android**
-
-Installa `PrivacyShield-0.1.0-android.apk`, apri l'app e premi **SHIELD**: Android chiede il consenso VPN.
-È una VPN locale che instrada solo il DNS finto `10.111.222.1`; il resto del traffico non viene toccato.
-Imposta *DNS privato* su "Automatico" o "Disattivato".
 
 ---
 
-## Interfaccia
+## Interface
 
-### Dashboard e telemetria in tempo reale
+### Dashboard and live telemetry
 
-- **Overview**: stato della protezione, contatore dei blocchi con sparkline, richieste DNS ispezionate,
-  regole attive, selettore del livello e riepilogo di blocchi peggiori, categorie a rischio, destinazioni
-  più bloccate e ultimi blocchi.
-- **Telemetry** (nuova pagina dedicata): aggiornamento automatico ogni secondo con
-  - feed **Live blocked requests**: host, categoria, livello di rischio, tempo relativo e dettaglio al passaggio del mouse;
-  - **Worst blocked destinations**: destinazioni ordinate per gravità della categoria (Cloud metadata,
-    Exfiltration sinks, Documented incidents, …) con punteggio di rischio e conteggio;
-  - **Highest-risk categories blocked**: categorie effettivamente bloccate ordinate per rischio;
-  - **Most blocked destinations**: classifica per numero di richieste bloccate;
-  - contatori live di bloccati totali, bloccati nell'ultimo minuto, richieste ispezionate e percentuale bloccata.
-- **Categories**: attiva/disattiva le 15 famiglie di regole (la block-list personale è sempre attiva).
-- **Lists**: allow-list, block-list personale, controllo di un dominio, import di file hosts/dominio/AdBlock.
-- **Rules**: sfoglia e cerca le regole integrate, con livello, categoria, motivo e fonte.
-- **Activity**: log completo delle richieste DNS, con filtro "solo bloccate" e opzione per registrare anche le consentite.
+- **Overview**: protection status, blocked-request counter with sparkline, inspected DNS queries, active rules,
+  level selector and a summary of worst blocks, highest-risk categories, most-blocked destinations and latest blocks.
+- **Telemetry** (dedicated page): refreshes automatically every second with
+  - **Live blocked requests** feed: host, category, risk level, relative time and hover details;
+  - **Worst blocked destinations**: destinations sorted by category severity (Cloud metadata, Exfiltration sinks,
+    Documented incidents, …) with risk score and count;
+  - **Highest-risk categories blocked**: categories that actually have blocked requests, sorted by risk;
+  - **Most blocked destinations**: ranking by number of blocked requests;
+  - live counters for total blocked, blocked in the last minute, inspected requests and blocked percentage.
+- **Categories**: turn the 15 rule families on or off (the personal block-list is always active).
+- **Lists**: personal allow-list, personal block-list, domain check, and import of hosts/domain/AdBlock files.
+- **Rules**: browse and search the built-in rules, with level, category, reason and source.
+- **Activity**: full DNS request log, with a "blocked only" filter and an option to log allowed requests too.
 
 ### Mini widget
 
-Una finestrella di **300×112 px**, senza bordi, con angoli arrotondati reali (via X Shape su X11), sempre in
-primo piano e trascinabile:
+A borderless **300×112 px** window with real rounded corners (via X Shape on X11), always on top and draggable:
 
-- compare automaticamente quando la finestra principale viene **minimizzata** o va **dietro ad altre app**
-  (perdita di focus / occlusione), senza rubare il focus all'app in primo piano;
-- mostra stato, contatore blocchi, sparkline, interruttore on/off, livello cliccabile per ciclare e ultimo host bloccato;
-- doppio clic o pulsante **Open** per riportare in primo piano la finestra principale;
-- clic destro per aprire PrivacyShield, nascondere il widget o uscire;
-- impostazioni: mostra in background, sempre in primo piano, opacità, avvio minimizzato, pulsante "Show the widget now".
+- appears automatically when the main window is **minimized** or moves **behind other apps**
+  (focus loss / occlusion), without stealing focus from the foreground app;
+- shows status, blocked count, sparkline, on/off switch, clickable level selector and the last blocked host;
+- double-click or the **Open** button brings the main window back to the foreground;
+- right-click to open PrivacyShield, hide the widget or quit;
+- settings: show in background, always on top, opacity, start minimized, and a "Show the widget now" button.
 
-Su Linux l'app usa X11/XWayland di default per supportare always-on-top, rilevamento del focus e shape del widget
-(è possibile forzare Wayland con `PRIVACYSHIELD_WAYLAND=1`).
+On Linux the app uses X11/XWayland by default to support always-on-top, focus detection and widget shaping
+(Wayland can be forced with `PRIVACYSHIELD_WAYLAND=1`).
 
 ---
 
-## Livelli di blocco
+## Blocking levels
 
-I livelli sono cumulativi: ogni livello include tutto quello sotto.
+Levels are cumulative: each level includes everything below it.
 
-| | Livello | Cosa blocca |
+| | Level | What it blocks |
 |---|---|---|
-| 1 | **Essential** | host di incidenti documentati (bucket Qwen, `cmpassport.com`, …), telemetria dei tool AI (Qwen Code, PostHog, Scarf, Gradio, Sentry, Mixpanel…), crash reporting |
-| 2 | **Balanced** *(default)* | + tutto OSS di Alibaba, API/cloud dei vendor AI cinesi, SaaS di LLM observability che salvano i prompt, SDK analytics, endpoint metadata del cloud (via IP) |
-| 3 | **Strict** | + interi domini `aliyuncs.com`/`aliyun.com`, update check (Ollama, LM Studio, Jan, models.dev), request catcher, paste site, file drop, tunnel |
-| 4 | **Paranoid** | + tutte le API AI cloud, hub di modelli (Hugging Face, ModelScope, registry Ollama), object storage pubblico, webhook Discord/Telegram/Slack, resolver DNS pubblici via IP |
+| 1 | **Essential** | hosts from documented incidents (Qwen bucket, `cmpassport.com`, …), AI tool telemetry (Qwen Code, PostHog, Scarf, Gradio, Sentry, Mixpanel…), crash reporting |
+| 2 | **Balanced** *(default)* | + all Alibaba OSS, Chinese AI vendor APIs/clouds, LLM observability SaaS that logs prompts, analytics SDKs, cloud metadata endpoints (by IP) |
+| 3 | **Strict** | + whole domains `aliyuncs.com`/`aliyun.com`, update checks (Ollama, LM Studio, Jan, models.dev), request catchers, paste sites, file drops, tunnels |
+| 4 | **Paranoid** | + all cloud AI APIs, model hubs (Hugging Face, ModelScope, Ollama registry), public object storage, Discord/Telegram/Slack webhooks, public DNS resolvers by IP |
 
-Oltre al livello puoi:
+Besides the level you can:
 
-- attivare/disattivare ognuna delle **15 categorie** (Telemetry, Analytics, Crash reporting, Documented incidents,
+- enable/disable any of the **15 categories** (Telemetry, Analytics, Crash reporting, Documented incidents,
   AI vendor clouds, Cloud AI APIs, Model hubs, Update checks, LLM tracing, Exfiltration sinks, Tunnel, Cloud
-  storage, Cloud metadata, DNS bypass, AI companies); la categoria `Custom` e la block-list personale restano
-  sempre attive quando lo scudo è acceso;
-- gestire una **allow-list** che vince sempre e una **block-list personale** (sottodomini inclusi);
-- **importare** file hosts, liste di domini o regole AdBlock;
-- caricare liste esterne `.txt`, `.hosts` o `.toml` dalla cartella `lists/`;
-- scegliere se registrare anche le richieste consentite e resettare le statistiche.
+  storage, Cloud metadata, DNS bypass, AI companies); the `Custom` category and the personal block-list always
+  stay active while the shield is on;
+- manage an **allow-list** that always wins and a **personal block-list** (subdomains included);
+- **import** hosts files, domain lists or AdBlock rules;
+- load external `.txt`, `.hosts` or `.toml` lists from the `lists/` directory;
+- choose whether to log allowed requests too, and reset statistics.
 
-La ricerca completa su incidenti e telemetria è in [`docs/RESEARCH.md`](docs/RESEARCH.md).
+The full research on incidents and telemetry is in [`docs/RESEARCH.md`](docs/RESEARCH.md).
 
 ---
 
-## Come funziona il blocco
+## How blocking works
 
-1. **Filtro DNS locale** su `127.0.0.1:53` (UDP e TCP): risponde `0.0.0.0`/`::` ai domini bloccati, inoltra il
-   resto agli upstream (default Quad9), supporta suffissi, wildcard e glob e registra le statistiche live.
-   Con il servizio di Linux il traffico DNS viene catturato automaticamente via nftables; sugli altri sistemi
-   `privacyshield dns-setup` spiega come configurare il resolver.
-2. **File hosts**: sezione gestita (`# >>> PrivacyShield >>>`) con i domini base, funziona anche per app che
-   ignorano il resolver di sistema.
-3. **Firewall**: blocca per IP gli endpoint metadata del cloud (`169.254.169.254`, `100.100.100.200`,
-   `fd00:ec2::254`) e i resolver DoH/DoT pubblici al livello Paranoid (nftables su Linux, netsh su Windows, pf su macOS).
-4. **Allow-list**: vince su tutto. I domini di infrastruttura del sistema (NTP, certificati, aggiornamenti OS)
-   sono esenti dalle regole built-in.
+1. **Local DNS filter** on `127.0.0.1:53` (UDP and TCP): answers `0.0.0.0`/`::` for blocked domains, forwards
+   everything else to upstream resolvers (Quad9 by default), supports suffix, wildcard and glob rules, and records
+   live statistics. With the Linux service, DNS traffic is captured automatically via nftables; on other systems
+   `privacyshield dns-setup` explains how to configure the resolver.
+2. **Hosts file**: managed section (`# >>> PrivacyShield >>>`) with base domains, also effective for apps that
+   ignore the system resolver.
+3. **Firewall**: blocks cloud metadata endpoints by IP (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`)
+   and public DoH/DoT resolvers at the Paranoid level (nftables on Linux, netsh on Windows, pf on macOS).
+4. **Allow-list**: always wins. System infrastructure domains (NTP, certificates, OS updates) are exempt from
+   built-in rules.
 
-### Sicurezza e privacy
+### Security and privacy
 
-- Il controllo del servizio avviene su un socket JSON **solo loopback** (`127.0.0.1:47811`).
-- I comandi che modificano lo stato richiedono un token in `control.token` (permessi `0600`).
-- La **tamper protection** (attiva con il servizio) chiede la password amministratore per spegnere lo scudo,
-  abbassare il livello, disattivare categorie, consentire domini o resettare le statistiche. I programmi che
-  girano come utente — agenti AI inclusi — non possono indebolire la protezione né fermare il servizio.
-- Nessuna telemetria, nessun account, nessuna connessione in uscita da parte di PrivacyShield.
+- Service control runs over a **loopback-only** JSON socket (`127.0.0.1:47811`).
+- Commands that change state require a token in `control.token` (permissions `0600`).
+- **Tamper protection** (enabled with the service) asks for the administrator password to turn the shield off,
+  lower the level, disable categories, allow domains or reset statistics. Programs running as the user — AI agents
+  included — cannot weaken protection or stop the service.
+- No telemetry, no accounts, no outbound connections from PrivacyShield itself.
 
-Configurazione: `/etc/privacyshield/config.toml` per il servizio, `~/.config/privacyshield/config.toml`
-per l'utente; su Windows `%ProgramData%\PrivacyShield`. La policy (livello, liste, categorie) è in `policy.json`.
+Configuration: `/etc/privacyshield/config.toml` for the service, `~/.config/privacyshield/config.toml` for the
+user; on Windows `%ProgramData%\PrivacyShield`. The policy (level, lists, categories) lives in `policy.json`.
 
 ```toml
 [dns]
@@ -212,7 +202,7 @@ clear_on_exit = false
 port = 47811
 
 [ui]
-mini_on_minimize = true     # widget quando l'app è minimizzata o in background
+mini_on_minimize = true     # widget when the app is minimized or in the background
 always_on_top = true
 opacity = 0.95
 start_minimized = false
@@ -220,108 +210,92 @@ start_minimized = false
 
 ---
 
-## Uso da riga di comando
+## Command-line usage
 
 ```bash
-privacyshield                              # apre l'interfaccia (UI + CLI)
-privacyshield ui                           # uguale, esplicito
-privacyshield status [--json]              # stato, enforcer e statistiche
-privacyshield selftest                     # verifica che il blocco funzioni davvero
-privacyshield check host.example           # spiega il verdetto per un host
+privacyshield                              # opens the interface (UI + CLI)
+privacyshield ui                           # same, explicit
+privacyshield status [--json]              # status, enforcers and statistics
+privacyshield selftest                     # verifies blocking actually works
+privacyshield check host.example           # explains the verdict for a host
 
-privacyshield on | off                     # accende / spegne lo scudo
+privacyshield on | off                     # turns the shield on / off
 privacyshield level strict                 # off | essential | balanced | strict | paranoid | 0-4
-privacyshield category exfil_sink off      # attiva/disattiva una categoria
-privacyshield allow huggingface.co         # allow-list (vince sempre)
+privacyshield category exfil_sink off      # enables/disables a category
+privacyshield allow huggingface.co         # allow-list (always wins)
 privacyshield unallow huggingface.co
-privacyshield block telemetry.example.com  # block-list personale
+privacyshield block telemetry.example.com  # personal block-list
 privacyshield unblock telemetry.example.com
-privacyshield import ~/blocklist.txt       # importa hosts / domini / AdBlock
+privacyshield import ~/blocklist.txt       # imports hosts / domains / AdBlock
 privacyshield rules --level essential --search qwen
-privacyshield export-rules                 # stampa data/rules.toml integrato
+privacyshield export-rules                 # prints embedded data/rules.toml
 privacyshield reset-stats
-privacyshield reload                       # ricarica le liste esterne
+privacyshield reload                       # reloads external lists
 
-privacyshield service install              # installa/abilita il servizio (root/admin)
+privacyshield service install              # installs/enables the service (root/admin)
 privacyshield service uninstall
-privacyshield dns-setup                    # istruzioni per il resolver di sistema
-privacyshield autostart install            # avvia l'UI al login
-privacyshield clean                        # rimuove hosts/firewall/DNS capture
+privacyshield dns-setup                    # instructions for the system resolver
+privacyshield autostart install            # starts the UI at login
+privacyshield clean                        # removes hosts/firewall/DNS capture
 ```
 
-In caso di tamper protection attiva, i comandi che riducono la protezione vanno eseguiti con `sudo` (Linux/macOS)
-o da un prompt amministratore (Windows).
+When tamper protection is active, commands that reduce protection must be run with `sudo` (Linux/macOS) or from
+an elevated prompt (Windows).
 
 ---
 
-## Build da sorgente
+## Build from source
 
-Requisiti: Rust stabile (workspace `rust-version = 1.95`), Git; per Android anche Android SDK/NDK e Gradle.
+Requirements: stable Rust (workspace `rust-version = 1.95`), Git.
 
 ```bash
 cargo test --workspace --locked
 cargo build --release --locked -p privacyshield
-# Solo CLI/daemon, senza GUI:
+# CLI/daemon only, without the GUI:
 cargo build --release --locked -p privacyshield --no-default-features
 ```
 
-### Tutti i pacchetti
+### All packages
 
-La release CI (`.github/workflows/release.yml`) produce:
+The release CI (`.github/workflows/release.yml`) produces:
 
-| Piattaforma | Comando / tool nella CI | Artefatto |
+| Platform | Command / tool in CI | Artifact |
 |---|---|---|
 | Linux `.deb` | `cargo deb -p privacyshield --no-build --no-strip` | `privacyshield_<ver>_amd64.deb` |
-| Linux AppImage | `appimagetool` su `AppDir` (binario + `.desktop` + icona + `AppRun`) | `PrivacyShield-<ver>-x86_64.AppImage` |
-| Linux Snap | `snapcore/action-build@v1` con `snap/snapcraft.yaml` | `PrivacyShield-<ver>-amd64.snap` |
+| Linux AppImage | `appimagetool` on `AppDir` (binary + `.desktop` + icon + `AppRun`) | `PrivacyShield-<ver>-x86_64.AppImage` |
+| Linux Snap | `snapcore/action-build@v1` with `snap/snapcraft.yaml` | `PrivacyShield-<ver>-amd64.snap` |
 | Linux tarball | `tar` | `privacyshield-<ver>-linux-x86_64.tar.gz` |
-| Windows | `cargo build` + icona incorporata via `winresource` | `PrivacyShield-<ver>-windows-x86_64.exe` / `.zip` |
-| macOS | build universale `aarch64` + `x86_64`, `lipo`, `.app` con `AppIcon.icns`, `codesign` ad-hoc, `hdiutil` | `PrivacyShield-<ver>-macos-universal.dmg` / `.tar.gz` |
-| Android | `cargo ndk` + Gradle | `PrivacyShield-<ver>-android.apk` |
+| Windows | `cargo build` + embedded icon via `winresource` | `PrivacyShield-<ver>-windows-x86_64.exe` / `.zip` |
+| macOS | universal `aarch64` + `x86_64` build, `lipo`, `.app` with `AppIcon.icns`, ad-hoc `codesign`, `hdiutil` | `PrivacyShield-<ver>-macos-universal.dmg` / `.tar.gz` |
 
-Per creare una release: push di un tag `vX.Y.Z` oppure **Actions → Release → Run workflow** inserendo la versione.
-La workflow pubblica tutti gli artefatti e `SHA256SUMS.txt`.
-
-### Android
-
-```bash
-cargo install cargo-ndk
-cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
-  -o apps/android/app/src/main/jniLibs build --release -p privacyshield-android
-cd apps/android && gradle assembleRelease
-```
-
-Per firmare l'APK di release imposta i secret `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; senza di essi la CI usa la chiave di debug.
+To create a release, push a tag `vX.Y.Z` or use **Actions → Release → Run workflow** with the version number.
+The workflow publishes all artifacts and `SHA256SUMS.txt`.
 
 ---
 
-## Architettura
+## Architecture
 
-PrivacyShield è scritto in Rust con **architettura esagonale** (ports & adapters):
+PrivacyShield is written in Rust using **hexagonal architecture** (ports & adapters):
 
 ```text
-apps/desktop         UI egui, CLI, composition root, servizio di sistema
-apps/android         App Kotlin: VpnService, overlay, tile Quick Settings
-crates/core          Dominio puro: livelli, categorie, regole, policy, statistiche, use case
-crates/adapters      DNS server, filtro TUN, hosts/firewall enforcer, store, client controllo
-crates/android-ffi   JNI verso il core
-data/rules.toml      669 regole + 19 regole IP integrate
+apps/desktop         egui UI, CLI, composition root, system service
+crates/core          Pure domain: levels, categories, rules, policy, statistics, use cases
+crates/adapters      DNS server, hosts/firewall enforcers, stores, control server/client
+data/rules.toml      669 domain rules + 19 IP rules built in
 ```
 
-Dettagli in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); ricerca e fonti in [`docs/RESEARCH.md`](docs/RESEARCH.md).
+Details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); research and sources in [`docs/RESEARCH.md`](docs/RESEARCH.md).
 
-## Limiti noti
+## Known limitations
 
-- Non ferma connessioni verso IP letterali sconosciuti né DNS-over-HTTPS/TLS integrato nell'app: per quelli
-  servono firewall/allow-list di rete o disattivare il DoH nell'app.
-- Il file hosts non supporta wildcard: le regole glob funzionano solo con il filtro DNS.
-- Non sostituisce una sandbox: per agenti con accesso a shell resta consigliato un container senza rete o con
-  egress allow-list.
-- Su Android con *DNS privato* in modalità rigorosa il sistema salta il DNS della VPN.
-- Le build macOS sono firmate ad-hoc (non notarizzate) e lo snap usa confinement classic: per la pubblicazione
-  sugli store servono rispettivamente un Developer ID Apple e l'approvazione classic.
+- It does not stop connections to unknown literal IPs or in-app DNS-over-HTTPS/TLS: for those you need firewall
+  rules / network allow-lists or to disable DoH in the app.
+- The hosts file does not support wildcards: glob rules only work through the DNS filter.
+- It is not a replacement for a sandbox: for agents with shell access, a container without network or with an
+  egress allow-list is still recommended.
+- macOS builds are ad-hoc signed (not notarized) and the snap uses classic confinement: publishing to the stores
+  requires an Apple Developer ID and classic approval respectively.
 
-## Licenza
+## License
 
 [GPL-3.0-or-later](LICENSE).

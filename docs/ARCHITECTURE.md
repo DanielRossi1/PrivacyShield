@@ -1,9 +1,9 @@
-# Architettura (esagonale / ports & adapters)
+# Architecture (hexagonal / ports & adapters)
 
 ```
                  ┌──────────────── driving adapters ────────────────┐
-                 │  Overlay egui   CLI   Control socket   JNI/Android│
-                 │  DNS proxy (UDP/TCP)          TUN packet filter   │
+                 │  egui overlay   CLI   Control socket   DNS proxy  │
+                 │  (UDP/TCP)                                        │
                  └───────────────┬──────────────────────────────────┘
                                  │  ShieldControl (Command → Response)
                                  │  Shield::resolve(host) → Verdict
@@ -21,35 +21,33 @@
                  └──────────────────────────────────────────────────┘
 ```
 
-| Crate | Ruolo |
+| Crate | Role |
 |---|---|
-| `crates/core` | Dominio puro e casi d'uso. Dipende solo da `serde`. Tutta la logica di decisione è testabile senza rete né filesystem. |
-| `crates/adapters` | Implementazioni delle porte e adapter "driving" riusabili (proxy DNS, filtro TUN, socket di controllo e client `RemoteShield`). |
-| `apps/desktop` | **Composition root** desktop (`engine.rs`), CLI (`main.rs`), overlay (`ui/`), installazione dei servizi (`service.rs`). |
-| `crates/android-ffi` | Composition root Android esposto via JNI. |
-| `apps/android` | App Kotlin: `VpnService`, overlay flottante, tile Quick Settings, UI di controllo. |
+| `crates/core` | Pure domain and use cases. Depends only on `serde`. All decision logic is testable without network or filesystem. |
+| `crates/adapters` | Implementations of ports and reusable driving adapters (DNS proxy, control socket and `RemoteShield` client, hosts/firewall enforcers, stores). |
+| `apps/desktop` | Desktop **composition root** (`engine.rs`), CLI (`main.rs`), overlay (`ui/`), service installation (`service.rs`). |
 
-## Flussi principali
+## Main flows
 
-**Query DNS**: `DnsServer` → `Shield::resolve(host)` → `Policy::evaluate(&RuleIndex)` → `Verdict`.
-Se l'host è bloccato, risponde subito con `0.0.0.0` / `::` (NODATA per gli altri tipi); altrimenti inoltra la query
-agli upstream. Le statistiche vengono registrate nel core.
+**DNS query**: `DnsServer` → `Shield::resolve(host)` → `Policy::evaluate(&RuleIndex)` → `Verdict`.
+If the host is blocked, it replies immediately with `0.0.0.0` / `::` (NODATA for other types); otherwise it forwards
+the query to the upstreams. Statistics are recorded in the core.
 
-**Cambio di policy** (UI, CLI o Android): `Command::SetLevel` → `Shield::mutate` → `PolicyStore::save` →
-`Policy::plan` → `Enforcer::apply` su tutti gli enforcer (hosts e firewall). Gli errori degli enforcer finiscono
-in `Status.enforcers` e l'UI li mostra.
+**Policy change** (UI or CLI): `Command::SetLevel` → `Shield::mutate` → `PolicyStore::save` →
+`Policy::plan` → `Enforcer::apply` on every enforcer (hosts and firewall). Enforcer errors end up in
+`Status.enforcers` and the UI displays them.
 
-**UI ↔ engine**: l'overlay conosce solo la porta `ShieldControl`. Se il servizio in background è attivo usa
-`RemoteShield` (TCP su loopback, JSON a righe, token per i comandi che modificano lo stato). Altrimenti avvia un
-`Engine` incorporato. Il codice dell'UI è lo stesso nei due casi.
+**UI ↔ engine**: the overlay only knows the `ShieldControl` port. If the background service is running it uses
+`RemoteShield` (TCP on loopback, newline-delimited JSON, token for mutation commands). Otherwise it starts an
+embedded `Engine`. The UI code is the same in both cases.
 
-## Aggiungere un adapter
+## Adding an adapter
 
-* Un nuovo enforcer (es. eBPF, WFP): `impl Enforcer` in `crates/adapters` + una riga in `engine.rs`.
-* Una nuova sorgente di regole (es. download di blocklist): `impl RuleSource`.
-* Un nuovo frontend: usa `Arc<dyn ShieldControl>`.
+* A new enforcer (e.g. eBPF, WFP): `impl Enforcer` in `crates/adapters` + one line in `engine.rs`.
+* A new rule source (e.g. blocklist download): `impl RuleSource`.
+* A new frontend: use `Arc<dyn ShieldControl>`.
 
-## Protocollo di controllo
+## Control protocol
 
 ```json
 → {"token":"<hex>","command":{"cmd":"set_level","level":"strict"}}
@@ -57,4 +55,4 @@ in `Status.enforcers` e l'UI li mostra.
 → {"command":{"cmd":"status"}}
 ← {"type":"status","data":{ "policy":{...}, "stats":{...}, ... }}
 ```
-I comandi in sola lettura (`status`, `check`, `list_rules`) non richiedono il token.
+Read-only commands (`status`, `check`, `list_rules`) do not require the token.

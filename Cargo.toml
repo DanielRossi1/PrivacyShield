@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/adapters", "crates/android-ffi", "apps/desktop"]
+members = ["crates/core", "crates/adapters", "apps/desktop"]
 default-members = ["crates/core", "crates/adapters", "apps/desktop"]
 
 [workspace.package]

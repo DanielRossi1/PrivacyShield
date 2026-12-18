@@ -19,12 +19,12 @@ const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
 pub const UPSTREAM_MARK: u32 = 0x5053_4844;
 
 fn mark(sock: &socket2::Socket) {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     {
         // Needs CAP_NET_ADMIN; without it there is no redirect to escape either.
         let _ = sock.set_mark(UPSTREAM_MARK);
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(target_os = "linux"))]
     let _ = sock;
 }
 

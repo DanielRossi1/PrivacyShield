@@ -149,7 +149,7 @@ impl Shield {
         self.state.read().unwrap_or_else(|e| e.into_inner()).policy.clone()
     }
 
-    /// Lets a driving adapter (DNS server, VPN service...) advertise itself in `status`.
+    /// Lets a driving adapter (DNS server, control socket) advertise itself in `status`.
     pub fn register_frontend(&self, description: impl Into<String>) {
         self.frontends.lock().unwrap_or_else(|e| e.into_inner()).push(description.into());
     }
@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn dto_roundtrip_json_shape() {
-        // The serde shape is a public contract (control socket, JNI).
+        // The serde shape is a public contract (control socket).
         let c = Command::SetLevel { level: BlockLevel::Strict };
         let v = format!("{c:?}");
         assert!(v.contains("Strict"));

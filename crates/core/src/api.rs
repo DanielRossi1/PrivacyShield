@@ -1,6 +1,5 @@
 //! Command / response DTOs of the driving port. They are serde-serialisable
-//! so the same API works in-process, over the local control socket and
-//! through JNI on Android.
+//! so the same API works in-process and over the local control socket.
 
 use crate::domain::{validate_pattern, BlockLevel, Category, MatchKind, Policy, StatsSnapshot, Verdict};
 use serde::{Deserialize, Serialize};
