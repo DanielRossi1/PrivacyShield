@@ -33,7 +33,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Set version
@@ -75,7 +75,7 @@ jobs:
           cp "${{ steps.snap-build.outputs.snap }}" "dist/PrivacyShield-${VERSION}-amd64.snap"
       - name: Plain tarball
         run: tar -C target/release -czf "dist/privacyshield-${VERSION}-linux-x86_64.tar.gz" privacyshield
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/*
@@ -86,7 +86,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Set version
@@ -99,7 +99,7 @@ jobs:
           mkdir -p dist
           cp target/release/privacyshield.exe "dist/PrivacyShield-${VERSION}-windows-x86_64.exe"
           7z a "dist/PrivacyShield-${VERSION}-windows-x86_64.zip" ./target/release/privacyshield.exe ./README.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*
@@ -110,7 +110,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -135,7 +135,7 @@ jobs:
           hdiutil create -volname PrivacyShield -srcfolder dmg -ov -format UDZO "dist/PrivacyShield-${VERSION}-macos-universal.dmg"
           tar -C dist -czf "dist/privacyshield-${VERSION}-macos-universal.tar.gz" PrivacyShield.app
           rm -rf $APP
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist/*
@@ -146,16 +146,16 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
       - run: sdkmanager --install "ndk;27.2.12479018"
       - run: cargo install cargo-ndk --locked
       - name: Build native libs
@@ -172,7 +172,7 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           fi
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.11.1"
       - name: Assemble release APK
@@ -192,7 +192,7 @@ jobs:
           gradle assembleRelease --no-daemon -PversionName="$VERSION" -PversionCode="$CODE"
           mkdir -p ../../dist
           cp app/build/outputs/apk/release/app-release.apk "../../dist/PrivacyShield-${VERSION}-android.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android
           path: dist/*
@@ -201,13 +201,13 @@ jobs:
     needs: [version, linux, windows, macos, android]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ needs.version.outputs.version }}
           name: PrivacyShield v${{ needs.version.outputs.version }}
