@@ -28,15 +28,6 @@ apps:
   privacyshield:
     command: bin/privacyshield
     desktop: usr/share/applications/privacyshield.desktop
-    plugs:
-      - desktop
-      - desktop-legacy
-      - x11
-      - wayland
-      - opengl
-      - network
-      - network-bind
-      - home
 
 parts:
   privacyshield:
