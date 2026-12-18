@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=PrivacyShield
+GenericName=AI egress blocker
+Comment=Block telemetry and data exfiltration from local AI models
+Exec=privacyshield ui
+Icon=privacyshield
+Terminal=false
+Categories=Network;Security;Utility;
+Keywords=privacy;ai;llm;firewall;dns;telemetry;

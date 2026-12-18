@@ -1,0 +1,18 @@
+[package]
+name = "privacyshield-android"
+description = "JNI bridge exposing the PrivacyShield core to the Android app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "privacyshield_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+privacyshield-core.workspace = true
+privacyshield-adapters.workspace = true
+serde_json.workspace = true
+log.workspace = true
+jni = "0.21"

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ] && command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  echo "PrivacyShield installed. Enable the background service with:"
+  echo "  sudo systemctl enable --now privacyshield   (or: sudo privacyshield service install)"
+fi
+exit 0

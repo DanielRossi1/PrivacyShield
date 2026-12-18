@@ -1,0 +1,9 @@
+/target
+**/build/
+**/.gradle/
+apps/android/app/src/main/jniLibs/
+apps/android/local.properties
+*.AppImage
+/dist
+/snap/stage/
+packaging/snap/stage/

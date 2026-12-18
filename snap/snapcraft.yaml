@@ -1,0 +1,61 @@
+name: privacyshield
+title: PrivacyShield
+base: core22
+version: "0.1.0"
+summary: Block telemetry and data exfiltration from local AI models
+description: |
+  PrivacyShield filters DNS and blocks telemetry, vendor clouds, model hub
+  pings and exfiltration endpoints that locally-run AI models and their tools
+  may contact. It combines a local DNS filter, a managed hosts file, firewall
+  rules for cloud metadata endpoints and a tiny always-on-top status widget.
+  It is local-only: no data ever leaves the machine through PrivacyShield.
+
+  The snap is classic-confined because it can also install and manage the
+  background system service, hosts entries and firewall rules.
+license: GPL-3.0-or-later
+contact: https://github.com/DanielRossi1/PrivacyShield/issues
+issues: https://github.com/DanielRossi1/PrivacyShield/issues
+source-code: https://github.com/DanielRossi1/PrivacyShield
+website: https://github.com/DanielRossi1/PrivacyShield
+grade: stable
+confinement: classic
+architectures:
+  - build-on: amd64
+    build-for: amd64
+icon: snap/gui/privacyshield.png
+
+apps:
+  privacyshield:
+    command: bin/privacyshield
+    desktop: usr/share/applications/privacyshield.desktop
+    plugs:
+      - desktop
+      - desktop-legacy
+      - x11
+      - wayland
+      - opengl
+      - network
+      - network-bind
+      - home
+
+parts:
+  privacyshield:
+    plugin: dump
+    source: snap/stage
+    organize:
+      privacyshield: bin/privacyshield
+      privacyshield.desktop: usr/share/applications/privacyshield.desktop
+      privacyshield.svg: usr/share/icons/hicolor/scalable/apps/privacyshield.svg
+    stage-packages:
+      - libgl1
+      - libegl1
+      - libx11-6
+      - libxcursor1
+      - libxi6
+      - libxrandr2
+      - libxinerama1
+      - libxkbcommon0
+      - libwayland-client0
+      - libwayland-egl1
+      - libfontconfig1
+      - libfreetype6

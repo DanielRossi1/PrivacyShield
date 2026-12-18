@@ -1,0 +1,52 @@
+[package]
+name = "privacyshield"
+description = "Blocks data-collecting network requests from locally-run AI models and tools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "privacyshield"
+path = "src/main.rs"
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:raw-window-handle", "dep:x11rb"]
+
+[dependencies]
+privacyshield-core.workspace = true
+privacyshield-adapters.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+log.workspace = true
+env_logger = "0.11"
+clap = { version = "4.5", features = ["derive"] }
+directories = "6"
+ctrlc = { version = "3.4", features = ["termination"] }
+raw-window-handle = { version = "0.6", optional = true }
+eframe = { version = "0.38", optional = true, default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", optional = true, features = ["shape"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[package.metadata.deb]
+name = "privacyshield"
+maintainer = "Daniel Rossi <29872909+DanielRossi1@users.noreply.github.com>"
+section = "net"
+priority = "optional"
+extended-description = "PrivacyShield filters DNS and blocks telemetry, vendor clouds and exfiltration endpoints that local AI models and tools may contact. Includes a tiny always-on-top overlay, a CLI and a systemd service."
+assets = [
+  ["target/release/privacyshield", "usr/bin/", "755"],
+  ["../../packaging/linux/privacyshield.desktop", "usr/share/applications/", "644"],
+  ["../../packaging/linux/privacyshield.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../../packaging/linux/privacyshield.service", "lib/systemd/system/", "644"],
+  ["../../README.md", "usr/share/doc/privacyshield/README.md", "644"],
+]
+maintainer-scripts = "../../packaging/linux/debian/"

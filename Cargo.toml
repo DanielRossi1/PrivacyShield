@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/adapters", "crates/android-ffi", "apps/desktop"]
+default-members = ["crates/core", "crates/adapters", "apps/desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["PrivacyShield contributors"]
+repository = "https://github.com/DanielRossi1/PrivacyShield"
+rust-version = "1.95"
+
+[workspace.dependencies]
+privacyshield-core = { path = "crates/core" }
+privacyshield-adapters = { path = "crates/adapters" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+log = "0.4"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
