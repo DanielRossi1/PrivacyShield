@@ -140,6 +140,26 @@ jobs:
           name: macos
           path: dist/*
 
+  snap-store:
+    needs: [version, linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+    steps:
+      - name: Download Linux snap
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: dist
+      - name: Publish to Snap Store
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        uses: snapcore/action-publish@v1
+        with:
+          snap: dist/PrivacyShield-${{ needs.version.outputs.version }}-amd64.snap
+          release: stable
+
   publish:
     needs: [version, linux, windows, macos]
     runs-on: ubuntu-latest
