@@ -91,12 +91,24 @@ apps:
 
 parts:
   privacyshield:
-    plugin: dump
-    source: snap/stage
-    organize:
-      privacyshield: bin/privacyshield
-      privacyshield.desktop: usr/share/applications/privacyshield.desktop
-      privacyshield.svg: usr/share/icons/hicolor/scalable/apps/privacyshield.svg
+    plugin: rust
+    source: .
+    rust-path:
+      - apps/desktop
+    build-attributes:
+      - enable-patchelf
+    build-packages:
+      - build-essential
+      - libegl1-mesa-dev
+      - libgl1-mesa-dev
+      - libwayland-dev
+      - libx11-dev
+      - libxcursor-dev
+      - libxi-dev
+      - libxinerama-dev
+      - libxkbcommon-dev
+      - libxrandr-dev
+      - pkg-config
     stage-packages:
       - libgl1
       - libegl1
@@ -110,3 +122,15 @@ parts:
       - libwayland-egl1
       - libfontconfig1
       - libfreetype6
+  desktop-entry:
+    plugin: dump
+    source: packaging/snap
+    organize:
+      privacyshield.desktop: usr/share/applications/privacyshield.desktop
+  icons:
+    plugin: dump
+    source: packaging/linux
+    organize:
+      privacyshield.svg: usr/share/icons/hicolor/scalable/apps/privacyshield.svg
+    stage:
+      - usr/share/icons/hicolor/scalable/apps/privacyshield.svg

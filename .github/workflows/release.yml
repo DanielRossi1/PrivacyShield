@@ -77,14 +77,13 @@ jobs:
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool $D "dist/PrivacyShield-${VERSION}-x86_64.AppImage"
+      - name: Plain tarball
+        run: tar -C target/release -czf "dist/privacyshield-${VERSION}-linux-x86_64.tar.gz" privacyshield
       - name: Snap
         id: snap
         run: |
           set -eux
-          mkdir -p snap/stage
-          install -m 755 target/release/privacyshield snap/stage/privacyshield
-          install -m 644 packaging/snap/privacyshield.desktop snap/stage/privacyshield.desktop
-          install -m 644 packaging/linux/privacyshield.svg snap/stage/privacyshield.svg
+          rm -rf target
           sed -i "s/^version: .*/version: \"$VERSION\"/" snap/snapcraft.yaml
       - uses: snapcore/action-build@v1
         id: snap-build
@@ -92,8 +91,6 @@ jobs:
         run: |
           mkdir -p dist
           cp "${{ steps.snap-build.outputs.snap }}" "dist/PrivacyShield-${VERSION}-amd64.snap"
-      - name: Plain tarball
-        run: tar -C target/release -czf "dist/privacyshield-${VERSION}-linux-x86_64.tar.gz" privacyshield
       - uses: actions/upload-artifact@v7
         with:
           name: linux
