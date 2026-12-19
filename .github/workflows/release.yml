@@ -159,6 +159,9 @@ jobs:
         with:
           snap: dist/PrivacyShield-${{ needs.version.outputs.version }}-amd64.snap
           release: stable
+      - name: Update Snap Store metadata
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        run: snapcraft upload-metadata --force "dist/PrivacyShield-${{ needs.version.outputs.version }}-amd64.snap"
 
   publish:
     needs: [version, linux, windows, macos]

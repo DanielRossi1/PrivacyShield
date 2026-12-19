@@ -120,4 +120,7 @@ resolution:
    [classic-confinement forum category](https://forum.snapcraft.io/c/store-requests/classic-confinement/26).
    After approval, rerun the Release workflow (or push a `v*` tag); the
    `snap-store` job publishes `dist/PrivacyShield-<version>-amd64.snap` to the
-   `stable` channel automatically when `SNAPCRAFT_STORE_CREDENTIALS` is set.
+   `stable` channel automatically when `SNAPCRAFT_STORE_CREDENTIALS` is set,
+   then runs `snapcraft upload-metadata --force` to sync the title, summary,
+   description, license and icon from the snap. Screenshots and category are
+   listing-only fields and still need to be uploaded once in the dashboard.
