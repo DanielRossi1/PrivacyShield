@@ -4,14 +4,74 @@ base: core22
 version: "0.1.0"
 summary: Block telemetry and data exfiltration from local AI models
 description: |
-  PrivacyShield filters DNS and blocks telemetry, vendor clouds, model hub
-  pings and exfiltration endpoints that locally-run AI models and their tools
-  may contact. It combines a local DNS filter, a managed hosts file, firewall
-  rules for cloud metadata endpoints and a tiny always-on-top status widget.
-  It is local-only: no data ever leaves the machine through PrivacyShield.
+  PrivacyShield is a local network filter that stops locally-run AI models,
+  agents and their tools from sending telemetry, prompts and other data to
+  external services.
 
-  The snap is classic-confined because it can also install and manage the
-  background system service, hosts entries and firewall rules.
+  Everything stays on your computer: PrivacyShield has no telemetry of its
+  own, no accounts, and never phones home.
+
+  **Blocking built for local AI**
+
+  - 669 built-in domain rules and 19 IP rules, each with a reason and, where
+    available, a source.
+  - 4 cumulative protection levels plus Off: Essential, Balanced (default),
+    Strict and Paranoid.
+  - 15 individually toggleable categories: Telemetry, Analytics, Crash
+    reporting, Documented incidents, AI vendor clouds, Cloud AI APIs, Model
+    hubs, Update checks, LLM tracing, Exfiltration sinks, Tunnel, Cloud
+    storage, Cloud metadata, DNS bypass and AI companies.
+  - Blocks cloud metadata endpoints, public DoH/DoT resolvers at the Paranoid
+    level, and known exfiltration sinks.
+  - Personal allow-list and block-list (subdomains included), domain checker,
+    hosts/domain/AdBlock import, and external list files.
+
+  **How it protects your machine**
+
+  - Local DNS filter on 127.0.0.1:53 (UDP and TCP) returns 0.0.0.0 / :: for
+    blocked domains and forwards everything else to upstream resolvers.
+  - Managed hosts-file section covers apps that ignore the system resolver.
+  - Firewall rules block cloud metadata IPs and DoH/DoT resolvers (nftables on
+    Linux, netsh on Windows, pf on macOS).
+  - Optional background system service with tamper protection keeps the whole
+    computer protected even when the desktop app is closed.
+
+  **Desktop interface**
+
+  - Overview: protection status, blocked and inspected request counters,
+    active rules, protection level and worst destinations.
+  - Live telemetry: auto-refreshing view of worst blocked destinations,
+    highest-risk categories and most-blocked hosts.
+  - Categories, Rules and Activity: toggle rule families, search built-in
+    rules with reasons and sources, and inspect the DNS request log.
+  - Lists: manage allow/block lists, check any domain, and import hosts,
+    domain or AdBlock-style lists.
+  - Mini widget: an always-on-top 300x112 widget with status, blocked counter,
+    sparkline, level selector and last blocked host, shown when the main window
+    is minimized or moves behind other apps.
+
+  **Command line**
+
+  The `privacyshield` command exposes status, selftest, domain checks, level
+  and category changes, allow/block lists, imports, rule export, service
+  installation and DNS setup. Service control runs over a loopback-only socket
+  and state-changing commands require a per-installation token.
+
+  **Private by design**
+
+  No telemetry, no accounts, no outbound connections from PrivacyShield
+  itself. All filtering happens locally and your configuration and statistics
+  never leave the machine.
+
+  **About this snap**
+
+  This snap uses classic confinement because it can install and manage the
+  background system service, hosts-file entries and firewall rules. Launch the
+  interface with `privacyshield`; the optional service can be installed with
+  `sudo privacyshield service install`.
+
+  Source code and issue tracker: https://github.com/DanielRossi1/PrivacyShield
+  (GPL-3.0-or-later).
 license: GPL-3.0-or-later
 contact: https://github.com/DanielRossi1/PrivacyShield/issues
 issues: https://github.com/DanielRossi1/PrivacyShield/issues
