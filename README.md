@@ -268,7 +268,7 @@ The release CI (`.github/workflows/release.yml`) produces:
 | Windows | `cargo build` + embedded icon via `winresource` | `PrivacyShield-<ver>-windows-x86_64.exe` / `.zip` |
 | macOS | universal `aarch64` + `x86_64` build, `lipo`, `.app` with `AppIcon.icns`, ad-hoc `codesign`, `hdiutil` | `PrivacyShield-<ver>-macos-universal.dmg` / `.tar.gz` |
 
-To create a release, push a tag `vX.Y.Z` or use **Actions → Release → Run workflow** with the version number.
+To create a release, push a tag `vX.Y.Z` or use **Actions → Release → Run workflow** (leave `version` as `auto` to use `Cargo.toml`, or enter `X.Y.Z`).
 The workflow publishes all artifacts and `SHA256SUMS.txt`.
 
 ---

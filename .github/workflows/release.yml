@@ -6,8 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version without the leading v (e.g. 0.1.0)"
-        required: true
+        description: "Version without the leading v (e.g. 0.1.0); auto uses Cargo.toml"
+        required: false
+        default: "auto"
+        type: string
 
 permissions:
   contents: write
@@ -21,11 +23,28 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
+      - uses: actions/checkout@v7
       - id: v
         shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then V="${{ github.event.inputs.version }}"; else V="${GITHUB_REF_NAME#v}"; fi
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            V="${INPUT_VERSION:-auto}"
+          else
+            V="${GITHUB_REF_NAME}"
+          fi
+          if [ -z "$V" ] || [ "$V" = "auto" ]; then
+            V="$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+          fi
+          V="${V#v}"
+          if ! printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.+-]+)?$'; then
+            echo "::error::Invalid version '$V' (expected X.Y.Z without the leading v)"
+            exit 1
+          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Using version $V"
 
   linux:
     needs: version
