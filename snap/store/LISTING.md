@@ -118,6 +118,8 @@ resolution:
    the first upload with `(NEEDS REVIEW) confinement 'classic' not allowed` and
    asked for a request in the
    [classic-confinement forum category](https://forum.snapcraft.io/c/store-requests/classic-confinement/26).
+   The ready-to-post forum request is in
+   [`CLASSIC_CONFINEMENT_REQUEST.md`](CLASSIC_CONFINEMENT_REQUEST.md).
    After approval, rerun the Release workflow (or push a `v*` tag); the
    `snap-store` job publishes `dist/PrivacyShield-<version>-amd64.snap` to the
    `stable` channel automatically when `SNAPCRAFT_STORE_CREDENTIALS` is set,
