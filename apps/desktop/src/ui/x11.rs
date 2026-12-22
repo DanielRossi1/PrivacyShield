@@ -6,102 +6,179 @@
 //! always honoured.
 //!
 //! Reparenting window managers (mutter, kwin, xfwm, …) wrap each client window
-//! in a frame window; the request must name the outer frame, not the client.
+//! in a frame window. The request must name the outer frame, not the client.
+//!
+//! All calls run on the UI thread. They share one connection and interned
+//! atoms, the widget's window id is cached, and the active-window query is
+//! throttled, because the focus guard asks for it every frame.
 
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
+use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask};
+use x11rb::rust_connection::RustConnection;
 
-pub fn activate(window: u32) -> Result<(), String> {
-    let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
-    let root = conn.setup().roots[screen].root;
-    let mut target = window;
-    let mut cur = window;
-    for _ in 0..8 {
-        let parent = conn.query_tree(cur).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?.parent;
-        if parent == root || parent == 0 {
-            break;
+const WIDGET_TITLE: &str = "PrivacyShield widget";
+/// How long an active-window answer is reused.
+const ACTIVE_TTL: Duration = Duration::from_millis(100);
+
+struct Link {
+    conn: RustConnection,
+    root: u32,
+    net_active: u32,
+    net_wm_name: u32,
+    wm_name: u32,
+    utf8: u32,
+    string: u32,
+}
+
+thread_local! {
+    static LINK: RefCell<Option<Link>> = const { RefCell::new(None) };
+    static WIDGET: Cell<Option<u32>> = const { Cell::new(None) };
+    static ACTIVE: Cell<Option<(Instant, Option<u32>)>> = const { Cell::new(None) };
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl Link {
+    fn connect() -> Result<Link, String> {
+        let (conn, screen) = x11rb::connect(None).map_err(err)?;
+        let root = conn.setup().roots[screen].root;
+        let names: [&[u8]; 5] = [b"_NET_ACTIVE_WINDOW", b"_NET_WM_NAME", b"WM_NAME", b"UTF8_STRING", b"STRING"];
+        let cookies = names.iter().map(|n| conn.intern_atom(false, n)).collect::<Result<Vec<_>, _>>().map_err(err)?;
+        let mut atoms = [0u32; 5];
+        for (slot, cookie) in atoms.iter_mut().zip(cookies) {
+            *slot = cookie.reply().map_err(err)?.atom;
         }
-        target = parent;
-        cur = parent;
+        let [net_active, net_wm_name, wm_name, utf8, string] = atoms;
+        Ok(Link { conn, root, net_active, net_wm_name, wm_name, utf8, string })
     }
-    let atom = conn
-        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
-        .map_err(|e| e.to_string())?
-        .reply()
-        .map_err(|e| e.to_string())?
-        .atom;
-    let ev = ClientMessageEvent::new(32, target, atom, [2u32, 0, 0, 0, 0]);
-    let cookie = conn
-        .send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)
-        .map_err(|e| e.to_string())?;
-    conn.flush().map_err(|e| e.to_string())?;
-    cookie.check().map_err(|e| e.to_string())?;
-    // Make sure the request was processed by the X server before the
-    // connection is closed.
-    conn.get_input_focus().map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
-    Ok(())
+}
+
+/// Runs `f` on the shared connection, reconnecting if the X server went away.
+fn with_link<T>(f: impl FnOnce(&Link) -> Result<T, String>) -> Result<T, String> {
+    LINK.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(Link::connect()?);
+        }
+        let r = f(slot.as_ref().expect("connected above"));
+        if r.is_err() && slot.as_ref().is_some_and(|l| l.conn.flush().is_err()) {
+            *slot = None;
+        }
+        r
+    })
+}
+
+/// Bring a window to the front through the taskbar path.
+pub fn activate(window: u32) -> Result<(), String> {
+    ACTIVE.with(|c| c.set(None));
+    with_link(|l| {
+        let mut target = window;
+        let mut cur = window;
+        for _ in 0..8 {
+            let parent = l.conn.query_tree(cur).map_err(err)?.reply().map_err(err)?.parent;
+            if parent == l.root || parent == 0 {
+                break;
+            }
+            target = parent;
+            cur = parent;
+        }
+        let ev = ClientMessageEvent::new(32, target, l.net_active, [2u32, 0, 0, 0, 0]);
+        let cookie = l
+            .conn
+            .send_event(false, l.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)
+            .map_err(err)?;
+        l.conn.flush().map_err(err)?;
+        cookie.check().map_err(err)?;
+        // Make sure the request was processed by the X server before returning.
+        l.conn.get_input_focus().map_err(err)?.reply().map_err(err)?;
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Shaped (rounded) widget window
 // ---------------------------------------------------------------------------
 
-/// Find a top-level window by its `_NET_WM_NAME` / `WM_NAME`.
-fn find_named(conn: &impl Connection, window: u32, title: &str, depth: u8) -> Option<u32> {
+/// Whether a window's `_NET_WM_NAME` or `WM_NAME` equals `title`.
+fn has_title(l: &Link, window: u32, title: &str) -> bool {
+    [(l.net_wm_name, l.utf8), (l.wm_name, l.string)].into_iter().any(|(name, kind)| {
+        l.conn
+            .get_property(false, window, name, kind, 0, 256)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| r.value == title.as_bytes())
+    })
+}
+
+/// Find a top-level window by its name. Walks the whole tree: only on cache misses.
+fn find_named(l: &Link, window: u32, title: &str, depth: u8) -> Option<u32> {
     if depth > 8 {
         return None;
     }
-    for (atom_name, is_utf8) in [(&b"_NET_WM_NAME"[..], true), (&b"WM_NAME"[..], false)] {
-        let atom = conn.intern_atom(false, atom_name).ok()?.reply().ok()?.atom;
-        let kind_name = if is_utf8 { &b"UTF8_STRING"[..] } else { &b"STRING"[..] };
-        let kind = conn.intern_atom(false, kind_name).ok()?.reply().ok()?.atom;
-        if let Ok(cookie) = conn.get_property(false, window, atom, kind, 0, 256) {
-            if let Ok(reply) = cookie.reply() {
-                if reply.value == title.as_bytes() {
-                    return Some(window);
-                }
-            }
-        }
+    if has_title(l, window, title) {
+        return Some(window);
     }
-    let tree = conn.query_tree(window).ok()?.reply().ok()?;
-    for child in tree.children {
-        if let Some(found) = find_named(conn, child, title, depth + 1) {
-            return Some(found);
-        }
-    }
-    None
+    let tree = l.conn.query_tree(window).ok()?.reply().ok()?;
+    tree.children.into_iter().find_map(|child| find_named(l, child, title, depth + 1))
 }
 
 /// The currently focused top-level window (`_NET_ACTIVE_WINDOW` on the root).
+/// Answers are reused for a short time.
 pub fn active_window() -> Option<u32> {
-    let (conn, screen) = x11rb::connect(None).ok()?;
-    let root = conn.setup().roots[screen].root;
-    let atom = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").ok()?.reply().ok()?.atom;
-    let reply =
-        conn.get_property(false, root, atom, x11rb::protocol::xproto::AtomEnum::ANY, 0, 1).ok()?.reply().ok()?;
-    let id = reply.value32()?.next()?;
-    (id != 0).then_some(id)
+    if let Some((at, value)) = ACTIVE.with(|c| c.get()) {
+        if at.elapsed() < ACTIVE_TTL {
+            return value;
+        }
+    }
+    let value = with_link(|l| {
+        let reply =
+            l.conn.get_property(false, l.root, l.net_active, AtomEnum::ANY, 0, 1).map_err(err)?.reply().map_err(err)?;
+        let id = reply.value32().and_then(|mut v| v.next()).unwrap_or(0);
+        Ok((id != 0).then_some(id))
+    })
+    .ok()
+    .flatten();
+    ACTIVE.with(|c| c.set(Some((Instant::now(), value))));
+    value
+}
+
+/// Size of the whole X desktop (root window) in pixels.
+pub fn root_size() -> Option<(u32, u32)> {
+    let g = with_link(|l| l.conn.get_geometry(l.root).map_err(err)?.reply().map_err(err)).ok()?;
+    Some((u32::from(g.width), u32::from(g.height)))
 }
 
 /// Whether an X11 window still exists.
 pub fn alive(window: u32) -> bool {
-    let Ok((conn, _)) = x11rb::connect(None) else { return false };
-    conn.get_window_attributes(window).is_ok_and(|c| c.reply().is_ok())
+    with_link(|l| l.conn.get_window_attributes(window).map_err(err)?.reply().map_err(err).map(|_| ())).is_ok()
 }
 
-/// Find the mini widget window by title (without changing its shape).
+/// Find the mini widget window by title (without changing its shape). The id
+/// is cached and re-validated, so the tree is walked only when the widget is new.
 pub fn widget_window() -> Option<u32> {
-    let (conn, screen) = x11rb::connect(None).ok()?;
-    let root = conn.setup().roots[screen].root;
-    find_named(&conn, root, "PrivacyShield widget", 0)
+    with_link(|l| {
+        if let Some(w) = WIDGET.with(|c| c.get()) {
+            if has_title(l, w, WIDGET_TITLE) {
+                return Ok(Some(w));
+            }
+        }
+        let found = find_named(l, l.root, WIDGET_TITLE, 0);
+        WIDGET.with(|c| c.set(found));
+        Ok(found)
+    })
+    .ok()
+    .flatten()
 }
 
 /// Give the widget window a rounded silhouette using the X Shape extension.
 ///
 /// The GL surface on X11/XWayland is opaque, so transparency cannot remove the
-/// square corners; clipping the window itself does.
+/// square corners. Clipping the window itself does.
 pub fn round_widget(window: u32, width: u16, height: u16, radius: u16) -> Result<(), String> {
-    let (conn, _) = x11rb::connect(None).map_err(|e| e.to_string())?;
     use x11rb::protocol::shape::{self, ConnectionExt as ShapeExt, SK, SO};
     use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
     let r = f32::from(radius);
@@ -119,24 +196,23 @@ pub fn round_widget(window: u32, width: u16, height: u16, radius: u16) -> Result
         let w = width.saturating_sub(u16::try_from(inset * 2).unwrap_or(0)).max(1);
         rects.push(Rectangle { x: inset, y: y as i16, width: w, height: 1 });
     }
-    let cookie = shape::rectangles(&conn, SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, window, 0, 0, &rects)
-        .map_err(|e| e.to_string())?;
-    conn.flush().map_err(|e| e.to_string())?;
-    cookie.check().map_err(|e| e.to_string())?;
-    let ext = conn.shape_query_extents(window).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
-    if !ext.bounding_shaped {
-        return Err("shape was not applied".into());
-    }
-    Ok(())
+    with_link(|l| {
+        let cookie = shape::rectangles(&l.conn, SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, window, 0, 0, &rects)
+            .map_err(err)?;
+        l.conn.flush().map_err(err)?;
+        cookie.check().map_err(err)?;
+        let ext = l.conn.shape_query_extents(window).map_err(err)?.reply().map_err(err)?;
+        if !ext.bounding_shaped {
+            return Err("shape was not applied".into());
+        }
+        Ok(())
+    })
 }
 
 /// Find the mini widget window by title and shape it. Returns its id on success.
 pub fn shape_widget_window() -> Result<u32, String> {
-    let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
-    let root = conn.setup().roots[screen].root;
-    let window =
-        find_named(&conn, root, "PrivacyShield widget", 0).ok_or_else(|| "widget window not found".to_string())?;
-    let geom = conn.get_geometry(window).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+    let window = widget_window().ok_or_else(|| "widget window not found".to_string())?;
+    let geom = with_link(|l| l.conn.get_geometry(window).map_err(err)?.reply().map_err(err))?;
     let radius = (u32::from(geom.width) * 14 / 300).max(1).min(u32::from(geom.height).max(1) / 2) as u16;
     round_widget(window, geom.width, geom.height, radius)?;
     Ok(window)

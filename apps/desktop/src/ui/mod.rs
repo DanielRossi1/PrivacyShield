@@ -21,6 +21,12 @@ use theme::*;
 use worker::{lock, Job, Mode, SharedRef};
 
 const HISTORY: usize = 60;
+/// Success toasts disappear after this. Errors stay until dismissed.
+const TOAST_SUCCESS: Duration = Duration::from_secs(4);
+const TOAST_FADE: Duration = Duration::from_millis(600);
+/// Frontend labels that are not part of `engine` constants.
+const FRONTEND_DNS_OFF: &str = "DNS filter OFF";
+const FRONTEND_CAPTURE_OFF: &str = "DNS capture OFF";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -62,8 +68,38 @@ impl Page {
     }
 }
 
+fn frontend_on(frontends: &[String], prefix: &str) -> bool {
+    frontends.iter().any(|f| f.starts_with(prefix))
+}
+
+/// The explanation after a frontend label, e.g. "DNS capture OFF: <reason>".
+fn frontend_reason(frontends: &[String], prefix: &str) -> Option<String> {
+    let rest = frontends.iter().find_map(|f| f.strip_prefix(prefix))?;
+    let why = rest.trim_start_matches([' ', ':']).trim();
+    (!why.is_empty()).then(|| why.to_string())
+}
+
+/// Hero sentence for a partial protection (service running, filter not fully routed).
+/// Partial protection, as one sentence plus the technical reason for a tooltip.
+/// Automatic capture only fails where it is attempted, so "failed" is said only
+/// when the engine reported a capture failure. Otherwise DNS is set by hand.
+fn limited_hero(frontends: &[String]) -> (String, Option<String>) {
+    if !frontend_on(frontends, FRONTEND_DNS_ON) {
+        let text = "The DNS filter did not start, so only the hosts file applies.";
+        return (text.into(), frontend_reason(frontends, FRONTEND_DNS_OFF));
+    }
+    if frontend_on(frontends, FRONTEND_CAPTURE_OFF) {
+        let text = "The filter runs, but automatic DNS routing failed. \
+                    Run `privacyshield dns-setup` for the manual steps.";
+        return (text.into(), frontend_reason(frontends, FRONTEND_CAPTURE_OFF));
+    }
+    let text = "The filter runs, but system DNS must be pointed at it. \
+                Run `privacyshield dns-setup` for the steps.";
+    (text.into(), None)
+}
+
 /// What the user should understand about their protection right now.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Protection {
     Starting,
     Active,
@@ -77,14 +113,20 @@ pub enum Protection {
 impl Protection {
     fn of(mode: Mode, st: Option<&Status>) -> Protection {
         let Some(st) = st else { return Protection::Starting };
-        let dns = st.frontends.iter().any(|f| f.starts_with(FRONTEND_DNS_ON));
+        let dns = frontend_on(&st.frontends, FRONTEND_DNS_ON);
+        let capture = frontend_on(&st.frontends, FRONTEND_CAPTURE_ON);
+        Self::classify(mode, st.policy.enabled, dns, capture)
+    }
+
+    /// Never reports more protection than is in place: the system service must
+    /// run, the filter must be on, and system DNS must be routed through it.
+    fn classify(mode: Mode, enabled: bool, dns: bool, capture: bool) -> Protection {
         match mode {
             Mode::Starting => Protection::Starting,
-            _ if !st.policy.enabled && (mode == Mode::Service || dns) => Protection::Paused,
-            Mode::Service if dns => Protection::Active,
-            Mode::Service => Protection::Limited,
-            Mode::Local if dns => Protection::Active,
             Mode::Local => Protection::Inactive,
+            Mode::Service if !enabled => Protection::Paused,
+            Mode::Service if dns && capture => Protection::Active,
+            Mode::Service => Protection::Limited,
         }
     }
 
@@ -114,6 +156,9 @@ pub struct App {
     cfg: AppConfig,
     paths: Paths,
     page: Page,
+    /// Settings page: the system configuration, re-read at most every few seconds.
+    system_cfg: Option<(Instant, AppConfig)>,
+    confirm_reset: bool,
     /// Blocked queries per status tick (≈ per second).
     history: VecDeque<u32>,
     last_seq: u64,
@@ -146,12 +191,8 @@ pub struct App {
     /// Once the main window has been focused, losing focus means it went behind.
     ever_focused: bool,
     autostart: bool,
-    service_installed: bool,
-    service_checked: Instant,
     confirm_uninstall: bool,
     cfg_dirty: Option<Instant>,
-    /// This user can become root without a password (agents could too).
-    passwordless_sudo: bool,
     /// X11 id of the main window (to restore it reliably from the widget).
     #[cfg(target_os = "linux")]
     x11_window: Option<u32>,
@@ -217,11 +258,10 @@ pub fn run(cfg: AppConfig, paths: Paths) -> Result<(), String> {
                 started_at: Instant::now(),
                 ever_focused: false,
                 autostart: crate::service::is_autostart_installed(),
-                service_installed: crate::service::is_service_installed(),
-                service_checked: Instant::now(),
+                system_cfg: None,
+                confirm_reset: false,
                 confirm_uninstall: false,
                 cfg_dirty: None,
-                passwordless_sudo: crate::service::has_passwordless_admin(),
                 #[cfg(target_os = "linux")]
                 x11_window: None,
                 #[cfg(target_os = "linux")]
@@ -247,11 +287,14 @@ struct WindowState {
 }
 
 pub struct View {
-    pub status: Option<Status>,
+    pub status: Option<Arc<Status>>,
     pub mode: Mode,
     pub protection: Protection,
     pub unauthorised: bool,
     pub busy: Option<String>,
+    pub service_installed: bool,
+    /// This user can become root without a password (agents could too).
+    pub passwordless_sudo: bool,
 }
 
 impl View {
@@ -264,7 +307,23 @@ impl View {
     }
 
     pub fn dns_captured(&self) -> bool {
-        self.status.as_ref().is_some_and(|s| s.frontends.iter().any(|f| f.starts_with(FRONTEND_CAPTURE_ON)))
+        self.status.as_ref().is_some_and(|s| frontend_on(&s.frontends, FRONTEND_CAPTURE_ON))
+    }
+
+    /// Second line under the protection label in the sidebar.
+    fn sidebar_detail(&self) -> String {
+        let st = self.status.as_deref();
+        match self.protection {
+            Protection::Starting => "Starting…".into(),
+            Protection::Active => "System service running".into(),
+            Protection::Limited => match st {
+                Some(st) if !frontend_on(&st.frontends, FRONTEND_DNS_ON) => "DNS filter did not start".into(),
+                _ => "DNS not routed to the filter".into(),
+            },
+            Protection::Paused => "Filter switched off".into(),
+            Protection::Inactive if self.service_installed => "Service not responding".into(),
+            Protection::Inactive => "System service not installed".into(),
+        }
     }
 }
 
@@ -300,11 +359,13 @@ impl App {
             }
         }
         View {
-            protection: Protection::of(s.mode, s.status.as_ref()),
+            protection: Protection::of(s.mode, s.status.as_deref()),
             status: s.status.clone(),
             mode: s.mode,
             unauthorised: s.unauthorised,
             busy: s.busy.clone(),
+            service_installed: s.service_installed,
+            passwordless_sudo: s.passwordless_sudo,
         }
     }
 
@@ -390,7 +451,7 @@ impl App {
             return;
         }
         let Some(widget) = x11::widget_window() else {
-            // The new window may not have its title yet; check again next frame.
+            // The new window may not have its title yet. Check again next frame.
             return;
         };
         if active == widget {
@@ -488,12 +549,7 @@ impl App {
                                     RichText::new(v.protection.label()).family(bold()).color(v.protection.color()),
                                 );
                             });
-                            let detail = match v.mode {
-                                Mode::Service => "Connected to the system service",
-                                Mode::Local => "System service not installed",
-                                Mode::Starting => "Starting…",
-                            };
-                            ui.label(RichText::new(detail).size(11.5).color(MUTED));
+                            ui.label(RichText::new(v.sidebar_detail()).size(11.5).color(MUTED));
                         });
                 },
             );
@@ -523,15 +579,22 @@ impl App {
     fn toasts(&mut self, ctx: &egui::Context) {
         let t = {
             let mut s = lock(&self.shared);
-            if s.toast.as_ref().is_some_and(|t| t.at.elapsed() > Duration::from_secs(6)) {
+            if s.toast.as_ref().is_some_and(|t| !t.error && t.at.elapsed() > TOAST_SUCCESS) {
                 s.toast = None;
             }
-            s.toast.as_ref().map(|t| (t.text.clone(), t.error))
+            s.toast.as_ref().map(|t| (t.text.clone(), t.error, t.at.elapsed()))
         };
-        let Some((text, error)) = t else { return };
+        let Some((text, error, age)) = t else { return };
+        // Errors stay until dismissed. Successes fade out at the end.
+        let alpha = if error {
+            1.0
+        } else {
+            (TOAST_SUCCESS.saturating_sub(age).as_secs_f32() / TOAST_FADE.as_secs_f32()).clamp(0.0, 1.0)
+        };
         egui::Area::new(egui::Id::unique("privacyshield-toast")).anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0)).show(
             ctx,
             |ui| {
+                ui.multiply_opacity(alpha);
                 let col = if error { DANGER } else { ACCENT };
                 egui::Frame::new()
                     .fill(CARD_HI)
@@ -550,7 +613,7 @@ impl App {
                     });
             },
         );
-        ctx.request_repaint_after(Duration::from_millis(500));
+        ctx.request_repaint_after(Duration::from_millis(if error { 500 } else { 100 }));
     }
 
     fn save_cfg_if_due(&mut self) {
@@ -572,6 +635,7 @@ impl App {
 }
 
 fn nav_item(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Response {
+    // Click sense makes the item keyboard-focusable. Enter and Space click it.
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
     let p = ui.painter();
     if selected {
@@ -580,6 +644,9 @@ fn nav_item(ui: &mut egui::Ui, page: Page, selected: bool) -> egui::Response {
         p.rect_filled(bar, CornerRadius::same(2), ACCENT);
     } else if resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(26, 32, 41));
+    }
+    if resp.has_focus() {
+        p.rect_stroke(rect.shrink(1.0), CornerRadius::same(8), Stroke::new(2.0, INFO), egui::StrokeKind::Inside);
     }
     let col = if selected { TEXT } else { MUTED };
     let icon = egui::Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), vec2(16.0, 16.0));
@@ -653,7 +720,7 @@ impl eframe::App for App {
     }
 
     /// While the main window is hidden (minimised or occluded) eframe only calls
-    /// this; ask for a real pass so the immediate mini widget keeps being drawn.
+    /// this. Ask for a real pass so the immediate mini widget keeps being drawn.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let w = Self::window_state(ctx);
         self.observe_focus(w);
@@ -693,10 +760,6 @@ impl eframe::App for App {
                 self.mini_forced = Some(Instant::now());
                 ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
             }
-        }
-        if self.service_checked.elapsed() > Duration::from_secs(5) {
-            self.service_checked = Instant::now();
-            self.service_installed = crate::service::is_service_installed();
         }
         // Back in the main window: drop the explicit widget request and make
         // the widget available again next time the app goes behind.
@@ -739,11 +802,12 @@ impl eframe::App for App {
             });
 
         self.toasts(&ctx);
-        // The sidebar can just have requested the widget; refresh the state.
+        // The sidebar can just have requested the widget. Refresh the state.
         w = Self::window_state(&ctx);
         if self.mini_should_show(w) {
             if !self.mini_shown {
                 self.mini_shown = true;
+                self.place_widget(&ctx);
                 #[cfg(target_os = "linux")]
                 if self.mini_forced.is_none() {
                     let active = x11::active_window();
@@ -765,5 +829,86 @@ impl eframe::App for App {
             }
         }
         self.save_cfg_if_due();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every combination of (enabled, dns filter on, DNS captured) for a mode.
+    fn combos(mode: Mode) -> Vec<(bool, Protection)> {
+        let mut out = Vec::new();
+        for enabled in [false, true] {
+            for dns in [false, true] {
+                for capture in [false, true] {
+                    out.push((capture, Protection::classify(mode, enabled, dns, capture)));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn local_mode_is_always_inactive() {
+        for (_, p) in combos(Mode::Local) {
+            assert_eq!(p, Protection::Inactive);
+        }
+    }
+
+    #[test]
+    fn active_needs_service_enabled_filter_and_capture() {
+        assert_eq!(Protection::classify(Mode::Service, true, true, true), Protection::Active);
+        assert_eq!(Protection::classify(Mode::Service, true, true, false), Protection::Limited);
+        assert_eq!(Protection::classify(Mode::Service, true, false, true), Protection::Limited);
+        assert_eq!(Protection::classify(Mode::Service, true, false, false), Protection::Limited);
+    }
+
+    #[test]
+    fn disabled_service_is_paused_never_active() {
+        for dns in [false, true] {
+            for capture in [false, true] {
+                assert_eq!(Protection::classify(Mode::Service, false, dns, capture), Protection::Paused);
+            }
+        }
+    }
+
+    #[test]
+    fn starting_mode_stays_starting() {
+        for (_, p) in combos(Mode::Starting) {
+            assert_eq!(p, Protection::Starting);
+        }
+    }
+
+    #[test]
+    fn no_status_is_starting() {
+        assert!(Protection::of(Mode::Service, None) == Protection::Starting);
+        assert!(Protection::of(Mode::Local, None) == Protection::Starting);
+    }
+
+    #[test]
+    fn partial_hero_names_the_real_cause() {
+        let failed = vec!["DNS capture OFF: nft failed".to_string(), "DNS filter on 127.0.0.1:53".to_string()];
+        let (text, tip) = limited_hero(&failed);
+        assert!(text.contains("automatic DNS routing failed"), "{text}");
+        assert_eq!(tip.as_deref(), Some("nft failed"));
+        // No capture attempt (other platforms, or capture disabled): never "failed".
+        let manual = vec!["DNS filter on 127.0.0.1:53".to_string()];
+        let (text, tip) = limited_hero(&manual);
+        assert!(!text.contains("failed") && text.contains("pointed at it"), "{text}");
+        assert_eq!(tip, None);
+        let no_dns = vec!["DNS filter OFF: bind failed".to_string()];
+        let (text, tip) = limited_hero(&no_dns);
+        assert!(text.contains("did not start"), "{text}");
+        assert_eq!(tip.as_deref(), Some("bind failed"));
+    }
+
+    #[test]
+    fn frontend_reason_strips_label() {
+        let fr: Vec<String> = vec!["DNS capture OFF: nft missing".into(), "DNS filter on 127.0.0.1:53".into()];
+        assert_eq!(frontend_reason(&fr, FRONTEND_CAPTURE_OFF).as_deref(), Some("nft missing"));
+        assert_eq!(frontend_reason(&fr, FRONTEND_DNS_OFF), None);
+        assert!(frontend_on(&fr, FRONTEND_DNS_ON));
+        assert!(!frontend_on(&fr, FRONTEND_CAPTURE_ON));
     }
 }

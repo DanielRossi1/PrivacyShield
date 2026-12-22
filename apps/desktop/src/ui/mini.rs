@@ -1,21 +1,81 @@
 //! The mini widget: a small always-on-top window shown while the main
-//! window is minimised or behind another app. Drag it anywhere; double-click
+//! window is minimised or behind another app. Drag it anywhere. Double-click
 //! to reopen the app.
 
 use super::theme::*;
 use super::{App, Protection, View};
-use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, RichText, Sense, Stroke, ViewportCommand, ViewportId};
+use eframe::egui::{
+    self, pos2, vec2, Color32, CornerRadius, Pos2, RichText, Sense, Stroke, Vec2, ViewportCommand, ViewportId,
+};
+use privacyshield_core::domain::BlockLevel;
 use privacyshield_core::Command;
 
 const SIZE: egui::Vec2 = egui::Vec2::new(300.0, 112.0);
 
+/// The widget's level click steps through the protective levels. Off is only
+/// reachable from the main window, so one stray click cannot switch it off.
+fn next_widget_level(l: BlockLevel) -> BlockLevel {
+    match l {
+        BlockLevel::Off | BlockLevel::Paranoid => BlockLevel::Essential,
+        _ => l.next(),
+    }
+}
+
+/// Keeps a saved position inside the whole virtual desktop (points), so a
+/// widget left on a monitor that is gone can still be found and dragged back.
+fn clamp_to_screen(p: Pos2, desktop: Vec2) -> Pos2 {
+    pos2(p.x.clamp(0.0, (desktop.x - SIZE.x).max(0.0)), p.y.clamp(0.0, (desktop.y - SIZE.y).max(0.0)))
+}
+
+/// Pixels to points for the desktop size.
+fn desktop_points_from(px: Vec2, pixels_per_point: f32) -> Vec2 {
+    px / pixels_per_point.max(0.1)
+}
+
+/// Size of the whole X desktop in points. None where it is not known (Windows,
+/// macOS, Wayland): there the saved position is used as it is.
+#[cfg(target_os = "linux")]
+fn desktop_points(ctx: &egui::Context) -> Option<Vec2> {
+    let (w, h) = super::x11::root_size()?;
+    Some(desktop_points_from(vec2(w as f32, h as f32), ctx.pixels_per_point()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn desktop_points(_ctx: &egui::Context) -> Option<Vec2> {
+    None
+}
+
+impl App {
+    /// Run once each time the widget is about to be shown, not every frame.
+    pub(super) fn place_widget(&mut self, ctx: &egui::Context) {
+        let (Some(p), Some(desk)) = (self.cfg.ui.mini_pos, desktop_points(ctx)) else { return };
+        let c = clamp_to_screen(pos2(p[0], p[1]), desk);
+        if c != pos2(p[0], p[1]) {
+            self.cfg.ui.mini_pos = Some([c.x, c.y]);
+            self.mark_cfg_dirty();
+        }
+    }
+}
+
+fn service_note(v: &View) -> &'static str {
+    if v.service_installed {
+        "Service installed, not responding"
+    } else {
+        "Service not installed"
+    }
+}
+
 impl App {
     pub(super) fn mini(&mut self, ctx: &egui::Context, v: &View) {
         let id = ViewportId::from_hash_of("privacyshield-mini");
-        let pos = self.cfg.ui.mini_pos.map(|p| pos2(p[0], p[1])).unwrap_or_else(|| {
-            let mon = ctx.input(|i| i.viewport().monitor_size).unwrap_or(vec2(1920.0, 1080.0));
-            pos2(mon.x - SIZE.x - 28.0, 56.0)
-        });
+        // A saved position was already checked against the desktop by place_widget.
+        let pos = match self.cfg.ui.mini_pos {
+            Some(p) => pos2(p[0], p[1]),
+            None => {
+                let mon = ctx.input(|i| i.viewport().monitor_size).unwrap_or(vec2(1920.0, 1080.0));
+                pos2(mon.x - SIZE.x - 28.0, 56.0)
+            }
+        };
         let level = if self.cfg.ui.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
         let builder = egui::ViewportBuilder::default()
             .with_title("PrivacyShield widget")
@@ -146,14 +206,18 @@ impl App {
                                 let r = pill(ui, level_name(l), level_color(l))
                                     .on_hover_text(format!("{}\nClick to change level", level_desc(l)));
                                 if r.clicked() && v.can_edit() {
-                                    self.send(Command::SetLevel { level: l.next() });
+                                    self.send(Command::SetLevel { level: next_widget_level(l) });
                                 }
                                 ui.add_space(2.0);
-                                let last = st.stats.recent.iter().find(|e| e.blocked).map(|e| e.host.as_str());
-                                let text = last.unwrap_or("nothing blocked yet");
+                                let text = if v.protection == Protection::Inactive {
+                                    service_note(v)
+                                } else {
+                                    let last = st.stats.recent.iter().find(|e| e.blocked).map(|e| e.host.as_str());
+                                    last.unwrap_or("nothing blocked yet")
+                                };
                                 ui.add(egui::Label::new(RichText::new(text).size(11.5).color(FAINT)).truncate());
-                            } else if v.protection == Protection::Inactive {
-                                ui.label(RichText::new("Service not installed").size(11.5).color(FAINT));
+                            } else {
+                                ui.label(RichText::new(service_note(v)).size(11.5).color(FAINT));
                             }
                         },
                     );
@@ -236,4 +300,49 @@ fn open_button(ui: &mut egui::Ui) -> egui::Response {
     p.rect_stroke(r, CornerRadius::same(2), s, egui::StrokeKind::Inside);
     p.line_segment([r.left_top() + vec2(0.0, 3.0), r.right_top() + vec2(0.0, 3.0)], s);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widget_level_never_cycles_to_off() {
+        let mut l = BlockLevel::Essential;
+        for _ in 0..20 {
+            l = next_widget_level(l);
+            assert_ne!(l, BlockLevel::Off);
+        }
+        assert_eq!(next_widget_level(BlockLevel::Paranoid), BlockLevel::Essential);
+        assert_eq!(next_widget_level(BlockLevel::Off), BlockLevel::Essential);
+        assert_eq!(next_widget_level(BlockLevel::Strict), BlockLevel::Paranoid);
+    }
+
+    #[test]
+    fn saved_position_is_pulled_back_on_screen() {
+        let screen = vec2(1920.0, 1080.0);
+        let p = clamp_to_screen(pos2(5000.0, -300.0), screen);
+        assert_eq!(p, pos2(1920.0 - SIZE.x, 0.0));
+        assert_eq!(clamp_to_screen(pos2(100.0, 200.0), screen), pos2(100.0, 200.0));
+        assert_eq!(clamp_to_screen(pos2(10.0, 10.0), vec2(100.0, 50.0)), pos2(0.0, 0.0));
+    }
+
+    #[test]
+    fn second_monitor_position_is_kept() {
+        // Two 1920x1080 monitors side by side (desktop 3840x1080 px, scale 1).
+        let desk = vec2(3840.0, 1080.0);
+        assert_eq!(clamp_to_screen(pos2(2500.0, 100.0), desk), pos2(2500.0, 100.0));
+        // A monitor that is gone: the widget comes back to the visible desktop.
+        assert_eq!(clamp_to_screen(pos2(5000.0, 100.0), desk), pos2(3840.0 - SIZE.x, 100.0));
+    }
+
+    #[test]
+    fn desktop_is_converted_from_pixels_with_scale() {
+        // Scale factor 2: a 7680x2160 px desktop is 3840x1080 points.
+        assert_eq!(super::desktop_points_from(vec2(7680.0, 2160.0), 2.0), vec2(3840.0, 1080.0));
+        assert_eq!(super::desktop_points_from(vec2(3840.0, 1080.0), 1.0), vec2(3840.0, 1080.0));
+        // A second monitor at scale 2 keeps its point position.
+        let desk = super::desktop_points_from(vec2(7680.0, 2160.0), 2.0);
+        assert_eq!(clamp_to_screen(pos2(2500.0, 100.0), desk), pos2(2500.0, 100.0));
+    }
 }

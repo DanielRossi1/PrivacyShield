@@ -1,11 +1,16 @@
 //! The pages of the main window.
 
 use super::theme::*;
-use super::worker::{lock, Job, Mode};
-use super::{App, Protection, View};
-use eframe::egui::{self, vec2, Color32, CornerRadius, Margin, RichText, Sense, Stroke, Ui};
+use super::worker::{lock, toast, Job, Mode, SharedRef};
+use super::{limited_hero, App, Protection, View};
+use eframe::egui::{self, vec2, Color32, CornerRadius, Margin, Rect, RichText, Sense, Stroke, Ui, UiBuilder};
+use privacyshield_core::api::RuleView;
 use privacyshield_core::domain::{BlockLevel, Category, MatchKind, StatsSnapshot, Verdict};
 use privacyshield_core::{Command, Status};
+use std::time::{Duration, Instant};
+
+/// Height of one row of the Rules list (rows are virtualised at this height).
+const RULE_ROW_H: f32 = 54.0;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -102,7 +107,7 @@ fn most_hosts_card(ui: &mut Ui, stats: &StatsSnapshot, limit: usize) {
 }
 
 fn worst_categories_card(ui: &mut Ui, stats: &StatsSnapshot, limit: usize) {
-    compact_card(ui, "Highest-risk categories blocked", |ui| {
+    compact_card(ui, "Highest-risk categories", |ui| {
         let cats = ranked_categories(stats);
         if cats.is_empty() {
             empty_state(ui, "Nothing blocked yet.");
@@ -222,6 +227,7 @@ impl App {
         });
         ui.add_space(2.0);
 
+        let last_minute: u32 = self.history.iter().sum();
         ui.columns(3, |cols| {
             let blocked = st.stats.blocked;
             compact_card(&mut cols[0], "", |ui| {
@@ -229,7 +235,7 @@ impl App {
                 ui.label(RichText::new(fmt_count(blocked)).family(bold()).size(26.0).color(DANGER));
                 let data: Vec<u32> = self.history.iter().copied().collect();
                 sparkline(ui, vec2(ui.available_width(), 26.0), &data, DANGER);
-                ui.label(RichText::new("last minute").size(11.0).color(FAINT));
+                ui.label(RichText::new(format!("{last_minute} in the last minute")).size(11.0).color(FAINT));
             });
             compact_card(&mut cols[1], "", |ui| {
                 ui.label(RichText::new("DNS requests inspected").size(12.5).color(MUTED));
@@ -366,6 +372,21 @@ impl App {
         live_blocks_card(ui, sn, 40);
     }
 
+    /// The configuration the Network card shows. The service's file is parsed
+    /// at most every few seconds, not on every frame.
+    fn net_config(&mut self, mode: Mode) -> &crate::config::AppConfig {
+        if mode == Mode::Service && self.system_cfg.as_ref().is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(10))
+        {
+            let cfg = crate::config::AppConfig::load(&crate::config::Paths::system().config_file)
+                .unwrap_or_else(|_| self.cfg.clone());
+            self.system_cfg = Some((Instant::now(), cfg));
+        }
+        match &self.system_cfg {
+            Some((_, c)) if mode == Mode::Service => c,
+            _ => &self.cfg,
+        }
+    }
+
     fn hero(&mut self, ui: &mut Ui, v: &View) {
         let prot = v.protection;
         let col = prot.color();
@@ -392,39 +413,36 @@ impl App {
                                 Protection::Inactive => "Protection not active",
                             };
                             ui.label(RichText::new(title).family(bold()).size(19.0).color(TEXT));
-                            let mut sub = match (prot, v.status.as_ref()) {
-                                (Protection::Active, Some(st)) if v.dns_captured() => format!(
+                            let mut tip = None;
+                            let mut sub = match (prot, v.status.as_deref()) {
+                                (Protection::Active, Some(st)) => format!(
                                     "All DNS traffic goes through the filter · level {} · {} active rules{}",
                                     level_name(st.policy.level),
                                     st.active_rule_count,
                                     if v.tamper_protected() { " · tamper-protected" } else { "" }
                                 ),
-                                (Protection::Active, Some(st)) => format!(
-                                    "DNS filter running · level {} · {} active rules",
-                                    level_name(st.policy.level),
-                                    st.active_rule_count
-                                ),
                                 (Protection::Limited, Some(st)) => {
-                                    let why = st
-                                        .frontends
-                                        .iter()
-                                        .find(|f| f.starts_with("DNS filter OFF"))
-                                        .cloned()
-                                        .unwrap_or_default();
-                                    format!("The DNS filter did not start; the hosts file still applies. {why}")
+                                    let (text, reason) = limited_hero(&st.frontends);
+                                    tip = reason;
+                                    text
                                 }
                                 (Protection::Paused, _) => "Nothing is blocked until you turn it back on.".into(),
-                                (Protection::Inactive, _) => {
-                                    "The system service is not installed: requests are not being blocked yet. \
-                                     Enabling asks for your password once and keeps your settings."
+                                (Protection::Inactive, _) if v.service_installed => {
+                                    "Nothing is blocked system-wide: the service is installed but not responding."
                                         .into()
+                                }
+                                (Protection::Inactive, _) => {
+                                    "Nothing is blocked system-wide yet: the system service is not installed.".into()
                                 }
                                 _ => String::new(),
                             };
                             if v.unauthorised && prot != Protection::Inactive {
-                                sub.push_str(" This user cannot change settings; use “Authorise this user”.");
+                                sub.push_str(" This user cannot change settings. Use “Authorise this user”.");
                             }
-                            ui.add(egui::Label::new(RichText::new(sub).color(MUTED).size(13.0)).wrap());
+                            let line = ui.add(egui::Label::new(RichText::new(sub).color(MUTED).size(13.0)).wrap());
+                            if let Some(t) = tip {
+                                line.on_hover_text(t);
+                            }
                         });
                     },
                     |ui| {
@@ -432,7 +450,8 @@ impl App {
                             ui.add(egui::Spinner::new().size(16.0).color(ACCENT));
                             ui.label(RichText::new(b).color(TEXT));
                         } else if prot == Protection::Inactive {
-                            if primary_button(ui, "Enable system protection", ACCENT).clicked() {
+                            let label = if v.service_installed { "Repair service" } else { "Enable system protection" };
+                            if primary_button(ui, label, ACCENT).clicked() {
                                 let _ = self.jobs.send(Job::InstallService);
                             }
                         } else if v.unauthorised {
@@ -440,7 +459,7 @@ impl App {
                                 let _ = self.jobs.send(Job::InstallService);
                             }
                         } else if let Some(st) = &v.status {
-                            if v.mode == Mode::Service || prot != Protection::Inactive {
+                            if v.mode == Mode::Service {
                                 let mut on = st.policy.enabled;
                                 if toggle_sized(ui, &mut on, v.can_edit(), 1.35)
                                     .on_hover_text("Turn the shield on / off")
@@ -503,6 +522,10 @@ impl App {
     pub(super) fn lists(&mut self, ui: &mut Ui, v: &View) {
         let Some(st) = v.status.as_ref() else { return };
         let editable = v.can_edit();
+        // The worker reports a successful import. Only then is the pasted text dropped.
+        if std::mem::take(&mut lock(&self.shared).import_done) {
+            self.paste_input.clear();
+        }
 
         card(ui, "Check a domain", |ui| {
             ui.label(muted("Find out whether a domain would be blocked, and why."));
@@ -598,7 +621,6 @@ impl App {
                 let label = format!("Import {} domains", hosts.len());
                 if ui.add_enabled(editable && !hosts.is_empty(), egui::Button::new(label)).clicked() {
                     self.send(Command::ImportBlock { hosts });
-                    self.paste_input.clear();
                 }
             });
             ui.add_space(6.0);
@@ -617,8 +639,10 @@ impl App {
             );
             ui.horizontal(|ui| {
                 if ghost_button(ui, "Open folder").clicked() {
-                    let _ = std::fs::create_dir_all(&dir);
-                    open_path(&dir);
+                    match std::fs::create_dir_all(&dir) {
+                        Ok(()) => open_path(&dir, &self.shared),
+                        Err(e) => toast(&self.shared, format!("Could not create {}: {e}", dir.display()), true),
+                    }
                 }
                 if ghost_button(ui, "Reload lists").clicked() {
                     self.rules_loaded = false;
@@ -632,9 +656,9 @@ impl App {
     // ------------------------------------------------------------ rules
 
     pub(super) fn rules(&mut self, ui: &mut Ui, v: &View) {
-        let policy = v.status.as_ref().map(|st| st.policy.clone());
-        if !self.rules_loaded || (policy.is_some() && self.rules_policy != policy) {
-            self.rules_policy = policy;
+        let policy = v.status.as_ref().map(|st| &st.policy);
+        if !self.rules_loaded || (policy.is_some() && self.rules_policy.as_ref() != policy) {
+            self.rules_policy = policy.cloned();
             self.refresh_rules();
         }
         let mut changed = false;
@@ -667,55 +691,38 @@ impl App {
         );
         ui.add_space(4.0);
         let editable = v.can_edit();
+        let mut allow = None;
         card_frame().inner_margin(Margin::symmetric(6, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            for (i, r) in rules.iter().enumerate() {
-                let row = egui::Frame::new()
-                    .fill(if i % 2 == 0 { Color32::TRANSPARENT } else { Color32::from_rgb(28, 34, 44) })
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::Sides::new().shrink_left().show(
-                            ui,
-                            |ui| {
-                                let col = if r.active { level_color(r.level) } else { Color32::from_rgb(55, 63, 77) };
-                                dot(ui, col);
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui.label(RichText::new(&r.pattern).monospace().color(if r.active {
-                                        TEXT
-                                    } else {
-                                        MUTED
-                                    }));
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&r.reason).size(12.0).color(MUTED)).truncate(),
-                                    );
-                                });
-                            },
-                            |ui| {
-                                if r.kind != MatchKind::Glob
-                                    && !r.pattern.contains('*')
-                                    && ui
-                                        .add_enabled(
-                                            editable,
-                                            egui::Button::new(RichText::new("Allow").size(12.0)).small(),
-                                        )
-                                        .on_hover_text("Add to the always-allowed domains")
-                                        .clicked()
-                                {
-                                    self.send(Command::Allow { host: r.pattern.clone() });
-                                }
-                                pill(ui, level_name(r.level), level_color(r.level));
-                                pill(ui, category_name(r.category), MUTED);
-                            },
-                        );
-                    });
+            let width = ui.available_width();
+            let (area, _) = ui.allocate_exact_size(vec2(width, rules.len() as f32 * RULE_ROW_H), Sense::hover());
+            // Build only the rows that are on screen: the list can hold thousands.
+            let clip = ui.clip_rect();
+            let first = ((clip.top() - area.top()) / RULE_ROW_H).floor().max(0.0) as usize;
+            let end = (((clip.bottom() - area.top()) / RULE_ROW_H).ceil().max(0.0) as usize).min(rules.len());
+            for (i, r) in rules.iter().enumerate().take(end).skip(first) {
+                let row = Rect::from_min_size(area.min + vec2(0.0, i as f32 * RULE_ROW_H), vec2(width, RULE_ROW_H));
+                let fill = if i % 2 == 0 { Color32::TRANSPARENT } else { Color32::from_rgb(28, 34, 44) };
+                ui.painter().rect_filled(row, CornerRadius::same(8), fill);
+                let hover = ui.interact(row, ui.scope_id().with(("rule", i)), Sense::hover());
+                // Labels truncate (egui shows their own tooltip then), so the full pattern,
+                // reason and source are set on the labels as well as on the row.
+                let mut tip = format!("{}\n{}", r.pattern, r.reason);
                 if let Some(rf) = &r.reference {
-                    row.response.on_hover_text(format!("Source: {rf}"));
+                    tip.push_str(&format!("\nSource: {rf}"));
+                }
+                hover.on_hover_text(tip.clone());
+                let content = row.shrink2(vec2(10.0, 8.0));
+                let picked =
+                    ui.scope_builder(UiBuilder::new().max_rect(content), |ui| rule_row(ui, r, editable, &tip)).inner;
+                if picked.is_some() {
+                    allow = picked;
                 }
             }
         });
+        if let Some(host) = allow {
+            self.send(Command::Allow { host });
+        }
     }
 
     // ------------------------------------------------------------ activity
@@ -728,7 +735,7 @@ impl App {
                 toggle(ui, &mut self.only_blocked, true);
             });
             ui.separator();
-            setting_row(ui, "Also log allowed requests", "Useful to see what a model contacts; noisier.", |ui| {
+            setting_row(ui, "Also log allowed requests", "Useful to see what a model contacts, but noisier.", |ui| {
                 let mut on = st.policy.log_allowed;
                 if toggle(ui, &mut on, editable).changed() {
                     self.send(Command::SetLogAllowed { enabled: on });
@@ -736,9 +743,18 @@ impl App {
             });
             ui.separator();
             setting_row(ui, "Reset statistics", "Counters, ranking and log.", |ui| {
-                if ui.add_enabled(editable, egui::Button::new("Reset")).clicked() {
-                    self.send(Command::ResetStats);
-                    self.history.iter_mut().for_each(|h| *h = 0);
+                if self.confirm_reset {
+                    ui.label(RichText::new("Sure? Counters and log are erased.").color(WARN));
+                    if ui.add_enabled(editable, egui::Button::new(RichText::new("Reset").color(DANGER))).clicked() {
+                        self.confirm_reset = false;
+                        self.send(Command::ResetStats);
+                        self.history.iter_mut().for_each(|h| *h = 0);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.confirm_reset = false;
+                    }
+                } else if ui.add_enabled(editable, egui::Button::new("Reset")).clicked() {
+                    self.confirm_reset = true;
                 }
             });
         });
@@ -830,8 +846,13 @@ impl App {
         ui.add_space(12.0);
 
         card(ui, "System service", |ui| {
-            let (state, col) = match (v.mode, self.service_installed) {
-                (Mode::Service, _) => ("Running: protects the whole system, even with the window closed.", ACCENT),
+            let (state, col) = match (v.mode, v.service_installed) {
+                (Mode::Service, _) => match v.protection {
+                    Protection::Active => ("Running: protects the whole system, even with the window closed.", ACCENT),
+                    Protection::Limited => ("Running, but system DNS is not routed through the filter yet.", WARN),
+                    Protection::Paused => ("Running, but the shield is switched off.", WARN),
+                    _ => ("Running: starting up.", MUTED),
+                },
                 (_, true) => ("Installed but not reachable.", WARN),
                 _ => ("Not installed: without the service nothing is blocked.", DANGER),
             };
@@ -842,11 +863,11 @@ impl App {
             ui.add_space(6.0);
             let busy = v.busy.is_some();
             ui.horizontal(|ui| {
-                let label = if self.service_installed { "Reinstall / repair" } else { "Install service" };
+                let label = if v.service_installed { "Reinstall / repair" } else { "Install service" };
                 if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
                     let _ = self.jobs.send(Job::InstallService);
                 }
-                if self.service_installed {
+                if v.service_installed {
                     if self.confirm_uninstall {
                         ui.label(RichText::new("Sure? Protection will be turned off.").color(WARN));
                         if ui.add_enabled(!busy, egui::Button::new(RichText::new("Remove").color(DANGER))).clicked() {
@@ -885,7 +906,7 @@ impl App {
                 ))
                 .wrap(),
             );
-            if self.passwordless_sudo {
+            if v.passwordless_sudo {
                 ui.add_space(4.0);
                 egui::Frame::new()
                     .fill(WARN.gamma_multiply(0.12))
@@ -910,21 +931,19 @@ impl App {
         });
         ui.add_space(12.0);
 
-        let net_cfg = if v.mode == Mode::Service {
-            crate::config::AppConfig::load(&crate::config::Paths::system().config_file)
-                .unwrap_or_else(|_| self.cfg.clone())
-        } else {
-            self.cfg.clone()
+        let (listen, upstreams) = {
+            let net_cfg = self.net_config(v.mode);
+            let ups: Vec<String> = net_cfg.dns.upstreams.iter().map(|u| u.to_string()).collect();
+            (net_cfg.dns.listen.to_string(), ups.join(", "))
         };
         card(ui, "Network", |ui| {
             let st = v.status.as_ref();
             egui::Grid::new("net").num_columns(2).spacing([24.0, 8.0]).show(ui, |ui| {
                 ui.label(muted("DNS filter"));
-                ui.label(format!("{} (UDP and TCP)", net_cfg.dns.listen));
+                ui.label(format!("{listen} (UDP and TCP)"));
                 ui.end_row();
                 ui.label(muted("Upstream resolvers"));
-                let ups: Vec<String> = net_cfg.dns.upstreams.iter().map(|u| u.to_string()).collect();
-                ui.label(ups.join(", "));
+                ui.label(upstreams);
                 ui.end_row();
                 ui.label(muted("System DNS capture"));
                 ui.label(if v.dns_captured() {
@@ -949,11 +968,7 @@ impl App {
             if !cfg!(target_os = "linux") {
                 ui.add_space(6.0);
                 egui::CollapsingHeader::new("How to point the system DNS at the filter").show(ui, |ui| {
-                    ui.label(
-                        RichText::new(crate::service::dns_setup_instructions(&net_cfg.dns.listen.to_string()))
-                            .monospace()
-                            .size(12.0),
-                    );
+                    ui.label(RichText::new(crate::service::dns_setup_instructions(&listen)).monospace().size(12.0));
                 });
             }
         });
@@ -974,6 +989,47 @@ impl App {
             });
         });
     }
+}
+
+/// One rule of the Rules page. Returns the pattern when "Allow" is clicked.
+fn rule_row(ui: &mut Ui, r: &RuleView, editable: bool, tip: &str) -> Option<String> {
+    let mut allow = None;
+    egui::Sides::new().shrink_left().show(
+        ui,
+        |ui| {
+            let col = if r.active { level_color(r.level) } else { Color32::from_rgb(55, 63, 77) };
+            dot(ui, col);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(
+                    egui::Label::new(RichText::new(&r.pattern).monospace().color(if r.active { TEXT } else { MUTED }))
+                        .truncate()
+                        .show_tooltip_when_elided(false),
+                )
+                .on_hover_text(tip);
+                ui.add(
+                    egui::Label::new(RichText::new(&r.reason).size(12.0).color(MUTED))
+                        .truncate()
+                        .show_tooltip_when_elided(false),
+                )
+                .on_hover_text(tip);
+            });
+        },
+        |ui| {
+            if r.kind != MatchKind::Glob
+                && !r.pattern.contains('*')
+                && ui
+                    .add_enabled(editable, egui::Button::new(RichText::new("Allow").size(12.0)).small())
+                    .on_hover_text("Add to the always-allowed domains")
+                    .clicked()
+            {
+                allow = Some(r.pattern.clone());
+            }
+            pill(ui, level_name(r.level), level_color(r.level));
+            pill(ui, category_name(r.category), MUTED);
+        },
+    );
+    allow
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1024,7 +1080,9 @@ fn host_list(
     });
 }
 
-fn open_path(p: &std::path::Path) {
+/// Opens a folder in the file manager. The child is waited for on a helper
+/// thread, so it is reaped and a failure is reported as a toast.
+fn open_path(p: &std::path::Path, shared: &SharedRef) {
     let cmd = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -1032,5 +1090,10 @@ fn open_path(p: &std::path::Path) {
     } else {
         "xdg-open"
     };
-    let _ = std::process::Command::new(cmd).arg(p).spawn();
+    let (p, shared) = (p.to_path_buf(), shared.clone());
+    std::thread::spawn(move || match std::process::Command::new(cmd).arg(&p).status() {
+        Ok(s) if s.success() => {}
+        Ok(s) => toast(&shared, format!("Could not open {}: {s}", p.display()), true),
+        Err(e) => toast(&shared, format!("Could not open {}: {e}", p.display()), true),
+    });
 }

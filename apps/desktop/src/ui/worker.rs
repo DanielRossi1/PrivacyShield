@@ -38,15 +38,21 @@ pub struct Toast {
 
 pub struct Shared {
     pub mode: Mode,
-    pub status: Option<Status>,
+    pub status: Option<Arc<Status>>,
     /// Bumped every time a fresh status arrives.
     pub seq: u64,
-    pub rules: Vec<RuleView>,
+    pub rules: Arc<Vec<RuleView>>,
     pub check: Option<(String, Verdict)>,
     /// The service refuses our changes (control token not readable by this user).
     pub unauthorised: bool,
     pub busy: Option<String>,
     pub toast: Option<Toast>,
+    /// Whether the system service is installed (polled off the UI thread).
+    pub service_installed: bool,
+    /// This user can become root without a password (checked once at start).
+    pub passwordless_sudo: bool,
+    /// Set when an import succeeded, so the UI can clear its paste box.
+    pub import_done: bool,
 }
 
 impl Default for Shared {
@@ -55,11 +61,14 @@ impl Default for Shared {
             mode: Mode::Starting,
             status: None,
             seq: 0,
-            rules: Vec::new(),
+            rules: Arc::new(Vec::new()),
             check: None,
             unauthorised: false,
             busy: None,
             toast: None,
+            service_installed: false,
+            passwordless_sudo: false,
+            import_done: false,
         }
     }
 }
@@ -135,6 +144,17 @@ impl Backend {
     }
 }
 
+/// Re-evaluates the last checked domain after the policy changed. Drops the
+/// verdict if the host can no longer be evaluated.
+fn recheck_verdict(b: &mut Backend, shared: &SharedRef) {
+    let Some(host) = lock(shared).check.as_ref().map(|(h, _)| h.clone()) else { return };
+    let verdict = match b.control.execute(Command::Check { host: host.clone() }) {
+        Response::Verdict(v) => Some((host, v)),
+        _ => None,
+    };
+    lock(shared).check = verdict;
+}
+
 /// Probes whether the service accepts our changes, with a no-op mutation.
 fn probe_auth(control: &dyn ShieldControl) -> bool {
     match control.execute(Command::Status) {
@@ -154,13 +174,22 @@ pub fn spawn(cfg: AppConfig, paths: Paths, shared: SharedRef, ctx: egui::Context
     tx
 }
 
+/// How often the service's presence is re-checked (spawns schtasks on Windows).
+const SERVICE_CHECK_EVERY: Duration = Duration::from_secs(5);
+
 fn run(cfg: AppConfig, paths: Paths, shared: SharedRef, ctx: egui::Context, rx: Receiver<Job>) {
     let mut b = Backend::connect(&cfg, &paths);
+    // Probe before taking the lock: the UI thread reads the same mutex every frame.
+    let unauthorised = b.mode == Mode::Service && !probe_auth(&*b.control);
     {
         let mut s = lock(&shared);
         s.mode = b.mode;
-        s.unauthorised = b.mode == Mode::Service && !probe_auth(&*b.control);
+        s.unauthorised = unauthorised;
     }
+    // Read after the first status is published, so a slow sudo does not delay the first screen.
+    let mut sensed = false;
+    let mut last_service_check = Instant::now();
+    let mut last_policy: Option<privacyshield_core::domain::Policy> = None;
     let mut last_probe = Instant::now();
     let mut last_poll = Instant::now() - Duration::from_secs(1);
     loop {
@@ -169,6 +198,11 @@ fn run(cfg: AppConfig, paths: Paths, shared: SharedRef, ctx: egui::Context, rx: 
             Ok(job) => handle(job, &mut b, &cfg, &paths, &shared, &ctx),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if last_service_check.elapsed() >= SERVICE_CHECK_EVERY {
+            last_service_check = Instant::now();
+            let installed = crate::service::is_service_installed();
+            lock(&shared).service_installed = installed;
         }
         // Follow the service coming up (installed from the CLI) or going away.
         if b.mode == Mode::Local && last_probe.elapsed() >= Duration::from_secs(3) {
@@ -193,9 +227,24 @@ fn run(cfg: AppConfig, paths: Paths, shared: SharedRef, ctx: egui::Context, rx: 
             status = b.control.execute(Command::Status);
         }
         if let Response::Status(st) = status {
+            // A changed policy can change the verdict for the domain being checked.
+            if last_policy.as_ref().is_some_and(|p| *p != st.policy) {
+                recheck_verdict(&mut b, &shared);
+            }
+            if last_policy.as_ref() != Some(&st.policy) {
+                last_policy = Some(st.policy.clone());
+            }
             let mut s = lock(&shared);
-            s.status = Some(*st);
+            s.status = Some(Arc::new(*st));
             s.seq += 1;
+        }
+        if !sensed {
+            sensed = true;
+            let sudo = crate::service::has_passwordless_admin();
+            let installed = crate::service::is_service_installed();
+            let mut s = lock(&shared);
+            s.passwordless_sudo = sudo;
+            s.service_installed = installed;
         }
         last_poll = Instant::now();
         ctx.request_repaint();
@@ -203,6 +252,23 @@ fn run(cfg: AppConfig, paths: Paths, shared: SharedRef, ctx: egui::Context, rx: 
     if let Some(e) = b.engine.take() {
         e.stop();
     }
+}
+
+/// The service is reachable: make it the active backend and probe our rights.
+fn adopt_service(b: &mut Backend, shared: &SharedRef) {
+    b.use_service();
+    let ok = probe_auth(&*b.control);
+    let mut s = lock(shared);
+    s.mode = Mode::Service;
+    s.unauthorised = !ok;
+}
+
+/// The service is not reachable: run the embedded engine again.
+fn fall_back_local(b: &mut Backend, cfg: &AppConfig, paths: &Paths, shared: &SharedRef) {
+    b.use_local(cfg, paths);
+    let mut s = lock(shared);
+    s.mode = Mode::Local;
+    s.unauthorised = false;
 }
 
 fn handle(job: Job, b: &mut Backend, cfg: &AppConfig, paths: &Paths, shared: &SharedRef, ctx: &egui::Context) {
@@ -236,14 +302,17 @@ fn handle(job: Job, b: &mut Backend, cfg: &AppConfig, paths: &Paths, shared: &Sh
                     if b.mode == Mode::Service {
                         lock(shared).unauthorised = false;
                     }
+                    if matches!(c, Command::ImportBlock { .. }) {
+                        lock(shared).import_done = true;
+                    }
                 }
             }
         }
-        Job::Rules { level, query } => {
-            if let Response::Rules(r) = b.control.execute(Command::ListRules { level, query: Some(query) }) {
-                lock(shared).rules = r;
-            }
-        }
+        Job::Rules { level, query } => match b.control.execute(Command::ListRules { level, query: Some(query) }) {
+            Response::Rules(r) => lock(shared).rules = Arc::new(r),
+            Response::Error(e) => toast(shared, format!("Could not load the rules: {e}"), true),
+            _ => toast(shared, "Could not load the rules.", true),
+        },
         Job::Check(host) => match b.control.execute(Command::Check { host: host.clone() }) {
             Response::Verdict(v) => lock(shared).check = Some((host, v)),
             Response::Error(e) => toast(shared, e, true),
@@ -260,48 +329,40 @@ fn handle(job: Job, b: &mut Backend, cfg: &AppConfig, paths: &Paths, shared: &Sh
             let r = crate::service::run_elevated(&["service", "install", "--import-policy", &policy]);
             lock(shared).busy = Some("Starting the service…".into());
             ctx.request_repaint();
+            // A cancelled or failed elevation must not drop a service that is
+            // still answering (this path also serves "Authorise this user").
             match r {
                 Ok(_) if b.wait_for_service(Duration::from_secs(10)) => {
-                    b.use_service();
-                    let ok = probe_auth(&*b.control);
-                    {
-                        let mut s = lock(shared);
-                        s.mode = Mode::Service;
-                        s.unauthorised = !ok;
-                    }
+                    adopt_service(b, shared);
                     toast(shared, "System protection is on.", false);
                 }
                 Ok(_) => {
-                    b.use_local(cfg, paths);
-                    {
-                        let mut s = lock(shared);
-                        s.mode = Mode::Local;
-                        s.unauthorised = false;
-                    }
+                    fall_back_local(b, cfg, paths, shared);
                     toast(shared, "Service installed but not reachable: check `systemctl status privacyshield`.", true);
                 }
+                Err(e) if b.remote.is_reachable() => {
+                    adopt_service(b, shared);
+                    toast(shared, format!("Installation not completed: {e}"), true);
+                }
                 Err(e) => {
-                    b.use_local(cfg, paths);
-                    {
-                        let mut s = lock(shared);
-                        s.mode = Mode::Local;
-                        s.unauthorised = false;
-                    }
+                    fall_back_local(b, cfg, paths, shared);
                     toast(shared, format!("Installation failed: {e}"), true);
                 }
             }
-            lock(shared).busy = None;
+            let installed = crate::service::is_service_installed();
+            {
+                let mut s = lock(shared);
+                s.service_installed = installed;
+                s.busy = None;
+            }
         }
         Job::UninstallService => {
             lock(shared).busy = Some("Waiting for administrator authorisation…".into());
             ctx.request_repaint();
             match crate::service::run_elevated(&["service", "uninstall"]) {
                 Ok(_) => {
-                    b.use_local(cfg, paths);
-                    let mut s = lock(shared);
-                    s.mode = Mode::Local;
-                    s.unauthorised = false;
-                    drop(s);
+                    fall_back_local(b, cfg, paths, shared);
+                    lock(shared).service_installed = false;
                     toast(shared, "Service removed. System protection is off.", false);
                 }
                 Err(e) => toast(shared, format!("Removal failed: {e}"), true),

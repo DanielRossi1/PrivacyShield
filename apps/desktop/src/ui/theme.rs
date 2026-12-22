@@ -14,7 +14,10 @@ pub const CARD_HI: Color32 = Color32::from_rgb(32, 39, 50);
 pub const BORDER: Color32 = Color32::from_rgb(40, 48, 61);
 pub const TEXT: Color32 = Color32::from_rgb(230, 234, 240);
 pub const MUTED: Color32 = Color32::from_rgb(138, 148, 166);
-pub const FAINT: Color32 = Color32::from_rgb(92, 101, 117);
+/// Secondary text. 4.79:1 on CARD (WCAG AA for normal text).
+pub const FAINT: Color32 = Color32::from_rgb(128, 137, 153);
+/// The Off level: deliberately dimmer than FAINT so it never reads as plain text.
+pub const OFF: Color32 = Color32::from_rgb(84, 93, 110);
 pub const ACCENT: Color32 = Color32::from_rgb(34, 197, 94);
 pub const DANGER: Color32 = Color32::from_rgb(239, 68, 68);
 pub const WARN: Color32 = Color32::from_rgb(245, 158, 11);
@@ -29,7 +32,7 @@ pub fn bold() -> FontFamily {
 
 pub fn level_color(l: BlockLevel) -> Color32 {
     match l {
-        BlockLevel::Off => FAINT,
+        BlockLevel::Off => OFF,
         BlockLevel::Essential => INFO,
         BlockLevel::Balanced => ACCENT,
         BlockLevel::Strict => WARN,
@@ -341,7 +344,7 @@ pub fn paint_shield(painter: &egui::Painter, r: Rect, fill: Color32, active: boo
     }
 }
 
-/// iOS-style switch. Returns the response; `on` is flipped on click.
+/// iOS-style switch. Returns the response. `on` is flipped on click.
 pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
     toggle_sized(ui, on, enabled, 1.0)
 }
@@ -581,5 +584,46 @@ pub fn fmt_ago(now_ms: u64, at_ms: u64) -> String {
         5..=59 => format!("{s}s ago"),
         60..=3599 => format!("{} min ago", s / 60),
         _ => format!("{} h ago", s / 3600),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(c: Color32) -> f64 {
+        let lin = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    pub fn contrast(a: Color32, b: Color32) -> f64 {
+        let (hi, lo) = {
+            let (la, lb) = (luminance(a), luminance(b));
+            if la > lb {
+                (la, lb)
+            } else {
+                (lb, la)
+            }
+        };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn secondary_text_meets_aa_on_cards() {
+        assert!(contrast(FAINT, CARD) >= 4.5, "FAINT on CARD is {:.2}:1", contrast(FAINT, CARD));
+        assert!(contrast(MUTED, CARD) >= 4.5);
+    }
+
+    #[test]
+    fn off_stays_distinct_from_faint() {
+        assert_ne!(OFF, FAINT);
+        assert_ne!(level_color(BlockLevel::Off), FAINT);
     }
 }
