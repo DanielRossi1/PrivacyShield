@@ -18,30 +18,54 @@ const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
 /// DNS redirect (see [`crate::redirect`]) lets them through instead of looping.
 pub const UPSTREAM_MARK: u32 = 0x5053_4844;
 
-fn mark(sock: &socket2::Socket) {
-    #[cfg(target_os = "linux")]
-    {
-        // Needs CAP_NET_ADMIN; without it there is no redirect to escape either.
-        let _ = sock.set_mark(UPSTREAM_MARK);
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = sock;
+/// True while the system-wide DNS capture redirects port 53 into the filter.
+/// Set by [`crate::redirect::DnsRedirect`].
+static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static MARK_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_capture_active(active: bool) {
+    CAPTURE_ACTIVE.store(active, Ordering::SeqCst);
 }
 
-fn upstream_udp(up: &SocketAddr) -> std::io::Result<UdpSocket> {
+pub fn capture_active() -> bool {
+    CAPTURE_ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Marks an upstream socket so the capture lets it through. Without the mark
+/// (no CAP_NET_ADMIN) there is no capture to loop through, so that is harmless
+/// unless the capture is active: then the upstream query must fail instead of
+/// looping back into the filter.
+fn mark(sock: &socket2::Socket, strict: bool) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Err(e) = sock.set_mark(UPSTREAM_MARK) {
+            if strict {
+                if !MARK_FAILURE_LOGGED.swap(true, Ordering::Relaxed) {
+                    log::error!("cannot mark upstream DNS sockets while capture is active, failing those queries: {e}");
+                }
+                return Err(e);
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (sock, strict);
+    Ok(())
+}
+
+fn upstream_udp(up: &SocketAddr, strict: bool) -> std::io::Result<UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
     let s = Socket::new(Domain::for_address(*up), Type::DGRAM, Some(Protocol::UDP))?;
-    mark(&s);
+    mark(&s, strict)?;
     let bind: SocketAddr =
         if up.is_ipv4() { ([0, 0, 0, 0], 0).into() } else { (std::net::Ipv6Addr::UNSPECIFIED, 0).into() };
     s.bind(&bind.into())?;
     Ok(s.into())
 }
 
-fn upstream_tcp(up: &SocketAddr) -> std::io::Result<TcpStream> {
+fn upstream_tcp(up: &SocketAddr, strict: bool) -> std::io::Result<TcpStream> {
     use socket2::{Domain, Protocol, Socket, Type};
     let s = Socket::new(Domain::for_address(*up), Type::STREAM, Some(Protocol::TCP))?;
-    mark(&s);
+    mark(&s, strict)?;
     s.connect_timeout(&(*up).into(), UPSTREAM_TIMEOUT)?;
     Ok(s.into())
 }
@@ -68,11 +92,16 @@ pub fn decide(shield: &Shield, query: &[u8]) -> Option<Vec<u8>> {
 
 /// Forward over UDP, trying each upstream in order.
 pub fn forward_udp(query: &[u8], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
+    forward_udp_with(query, upstreams, capture_active())
+}
+
+/// As [`forward_udp`], `strict` makes an unmarked upstream socket a failure.
+pub fn forward_udp_with(query: &[u8], upstreams: &[SocketAddr], strict: bool) -> Option<Vec<u8>> {
     if query.len() < 2 {
         return None;
     }
     for up in upstreams {
-        let Ok(sock) = upstream_udp(up) else { continue };
+        let Ok(sock) = upstream_udp(up, strict) else { continue };
         let _ = sock.set_read_timeout(Some(UPSTREAM_TIMEOUT));
         if sock.connect(up).and_then(|_| sock.send(query)).is_err() {
             continue;
@@ -89,9 +118,9 @@ pub fn forward_udp(query: &[u8], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
     None
 }
 
-fn forward_tcp(query: &[u8], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
+fn forward_tcp(query: &[u8], upstreams: &[SocketAddr], strict: bool) -> Option<Vec<u8>> {
     for up in upstreams {
-        let Ok(mut s) = upstream_tcp(up) else { continue };
+        let Ok(mut s) = upstream_tcp(up, strict) else { continue };
         let _ = s.set_read_timeout(Some(UPSTREAM_TIMEOUT));
         let mut msg = (query.len() as u16).to_be_bytes().to_vec();
         msg.extend_from_slice(query);
@@ -142,12 +171,12 @@ impl DnsServer {
                         continue;
                     }
                     if inflight.load(Ordering::Relaxed) >= MAX_INFLIGHT {
-                        continue; // shed load; the client will retry
+                        continue; // Shed load. The client will retry
                     }
                     inflight.fetch_add(1, Ordering::Relaxed);
                     let (udp, upstreams, inflight) = (udp.clone(), upstreams.clone(), inflight.clone());
                     thread::spawn(move || {
-                        let resp = forward_udp(&query, &upstreams)
+                        let resp = forward_udp_with(&query, &upstreams, capture_active())
                             .or_else(|| parse_query(&query).map(|q| servfail(&query, &q)));
                         if let Some(r) = resp {
                             let _ = udp.send_to(&r, peer);
@@ -168,7 +197,10 @@ impl DnsServer {
                                 let _ = s.set_nonblocking(false);
                                 let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
                                 while let Some(q) = read_tcp_msg(&mut s) {
-                                    let resp = decide(&shield, &q).or_else(|| forward_tcp(&q, &upstreams));
+                                    // Same answer as UDP when every upstream fails: SERVFAIL, not a dropped connection.
+                                    let resp = decide(&shield, &q)
+                                        .or_else(|| forward_tcp(&q, &upstreams, capture_active()))
+                                        .or_else(|| parse_query(&q).map(|pq| servfail(&q, &pq)));
                                     let Some(r) = resp else { break };
                                     let mut msg = (r.len() as u16).to_be_bytes().to_vec();
                                     msg.extend_from_slice(&r);
@@ -218,6 +250,56 @@ mod tests {
     }
 
     #[test]
+    fn tcp_upstream_failure_answers_servfail() {
+        // Regression: DNS over TCP dropped the connection when the upstream failed.
+        // Upstream: a port nothing listens on, so connecting is refused at once.
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let shield = Arc::new(Shield::builder(Arc::new(SystemClock)).source(EmbeddedRules).build());
+        let srv = DnsServer::start(shield, DnsConfig { listen: "127.0.0.1:0".parse().unwrap(), upstreams: vec![dead] })
+            .unwrap();
+        let mut s = TcpStream::connect(srv.local_addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let q = build_query(21, "example.org", TYPE_A);
+        let mut msg = (q.len() as u16).to_be_bytes().to_vec();
+        msg.extend_from_slice(&q);
+        s.write_all(&msg).unwrap();
+        let r = read_tcp_msg(&mut s).expect("a response, not a closed connection");
+        assert_eq!(r[..2], [0, 21], "same query id");
+        assert_eq!(r[3] & 0x0f, 2, "RCODE SERVFAIL");
+        srv.stop();
+    }
+
+    #[test]
+    fn unmarked_upstream_fails_only_while_capture_is_active() {
+        // Only meaningful where the mark cannot be set (unprivileged Linux).
+        let upstream = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let up_addr = upstream.local_addr().unwrap();
+        upstream.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let q = build_query(5, "example.org", TYPE_A);
+        let h = thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            while let Ok((n, peer)) = upstream.recv_from(&mut buf) {
+                let mut r = buf[..n].to_vec();
+                r[2] |= 0x80;
+                let _ = upstream.send_to(&r, peer);
+            }
+        });
+        if cfg!(target_os = "linux") && !mark_would_fail() {
+            h.join().unwrap();
+            return; // running with CAP_NET_ADMIN: the strict path cannot be exercised
+        }
+        assert!(forward_udp_with(&q, &[up_addr], true).is_none(), "capture active: no unmarked forwarding");
+        assert!(forward_udp_with(&q, &[up_addr], false).is_some(), "capture off: forwarding still works");
+        h.join().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn mark_would_fail() -> bool {
+        let Ok(s) = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None) else { return true };
+        s.set_mark(UPSTREAM_MARK).is_err()
+    }
+
+    #[test]
     fn blocks_locally_and_forwards_the_rest() {
         // Fake upstream that answers everything with the query id echoed.
         let upstream = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -255,7 +337,7 @@ mod tests {
         let q = build_query(9, "webhook.site", TYPE_A);
         let mut msg = (q.len() as u16).to_be_bytes().to_vec();
         msg.extend_from_slice(&q);
-        // Balanced level does not include exfil sinks; switch to strict first.
+        // Balanced level does not include exfil sinks. Switch to strict first.
         use privacyshield_core::{Command, ShieldControl};
         shield.execute(Command::SetLevel { level: privacyshield_core::domain::BlockLevel::Strict });
         s.write_all(&msg).unwrap();

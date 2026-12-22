@@ -1,5 +1,5 @@
 [Unit]
-Description=PrivacyShield – AI egress blocker
+Description=PrivacyShield: AI egress blocker
 After=network-online.target
 Wants=network-online.target
 

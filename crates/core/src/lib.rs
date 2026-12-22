@@ -7,7 +7,7 @@
 //! * [`app`]    – the `Shield` application service implementing the use cases.
 //! * [`api`]    – serialisable command/response DTOs for the driving port.
 //!
-//! This crate performs no I/O; adapters live in `privacyshield-adapters`.
+//! This crate performs no I/O. Adapters live in `privacyshield-adapters`.
 
 pub mod api;
 pub mod app;

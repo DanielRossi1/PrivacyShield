@@ -169,3 +169,12 @@ impl Paths {
         vec![Self::system().admin_token_file, Self::system().token_file, Self::user().token_file]
     }
 }
+
+/// A fresh, empty directory for a test (under `$TMPDIR`).
+#[cfg(test)]
+pub fn scratch_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("privacyshield-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create test dir");
+    dir
+}

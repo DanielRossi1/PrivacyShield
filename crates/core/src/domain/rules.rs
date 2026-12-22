@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 /// How aggressive the shield is. Every rule declares the *lowest* level at
-/// which it becomes active; higher levels include everything below them.
+/// which it becomes active. Higher levels include everything below them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockLevel {
@@ -46,7 +46,7 @@ impl BlockLevel {
 
     pub fn description(self) -> &'static str {
         match self {
-            BlockLevel::Off => "Built-in lists disabled; only your custom block list applies.",
+            BlockLevel::Off => "Built-in lists disabled. Only your custom block list applies.",
             BlockLevel::Essential => "Telemetry of AI tools and hosts seen in documented incidents (e.g. Qwen 3.8).",
             BlockLevel::Balanced => "+ AI vendor clouds (CN/US), prompt-capturing observability SaaS, analytics SDKs.",
             BlockLevel::Strict => "+ exfiltration sinks, tunnels, update/catalog phone-homes, entire vendor clouds.",
@@ -304,7 +304,7 @@ pub fn normalize_host(name: &str) -> String {
     name.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// Validates a plain hostname; returns the normalised form.
+/// Validates a plain hostname. Returns the normalised form.
 fn validate_host(n: &str) -> Result<(), String> {
     if n.is_empty() || n.len() > 253 {
         return Err("hostname must be 1-253 characters".into());
@@ -318,8 +318,8 @@ fn validate_host(n: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates a user-supplied hostname / suffix pattern; returns the normalised form.
-/// A leading `*.` is accepted and stripped; any other wildcard is rejected.
+/// Validates a user-supplied hostname / suffix pattern. Returns the normalised form.
+/// A leading `*.` is accepted and stripped. Any other wildcard is rejected.
 pub fn validate_pattern(name: &str) -> Result<String, String> {
     let n = normalize_host(name);
     let n = n.strip_prefix("*.").unwrap_or(&n).to_string();
@@ -327,7 +327,7 @@ pub fn validate_pattern(name: &str) -> Result<String, String> {
     Ok(n)
 }
 
-/// Validates a rule pattern from a rule source; glob patterns may contain `*`.
+/// Validates a rule pattern from a rule source. Glob patterns may contain `*`.
 pub fn validate_rule_pattern(pattern: &str) -> Result<String, String> {
     let n = normalize_host(pattern);
     if n.is_empty() || n.len() > 253 {

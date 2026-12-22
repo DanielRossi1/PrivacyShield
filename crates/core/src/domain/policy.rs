@@ -62,7 +62,7 @@ impl BlockReason {
     pub fn summary(&self) -> String {
         match self {
             BlockReason::Rule { pattern, category, reason, .. } => {
-                format!("{category} · {pattern} — {reason}")
+                format!("{category} · {pattern}: {reason}")
             }
             BlockReason::UserBlocklist { pattern } => format!("Custom · {pattern}"),
         }
@@ -137,7 +137,7 @@ impl Policy {
                 match r.kind {
                     MatchKind::Exact | MatchKind::Suffix => {
                         // Infrastructure hosts are exempt from built-in rules in
-                        // `evaluate`; do not let an enforcer (hosts file) bypass that.
+                        // `evaluate`. Do not let an enforcer (hosts file) bypass that.
                         // Custom rules keep applying, as in `evaluate`.
                         if r.category == Category::Custom || !is_infrastructure(&r.pattern) {
                             plan.hosts.insert(r.pattern.clone());
@@ -417,6 +417,17 @@ pub const INFRASTRUCTURE: &[&str] = &[
     "oneocsp.microsoft.com",
     "crl.apple.com",
     "valid.apple.com",
+    "ocsp.apple.com",
+    "ocsp2.apple.com",
+    "ocsp.comodoca.com",
+    "crl.comodoca.com",
+    "ocsp.comodoca4.com",
+    "ocsp.godaddy.com",
+    "crl.godaddy.com",
+    "ocsp.verisign.com",
+    "crl.verisign.net",
+    "ocsp.thawte.com",
+    "ocsp.geotrust.com",
     // OS updates and push
     "windowsupdate.com",
     "update.microsoft.com",
@@ -428,11 +439,10 @@ pub const INFRASTRUCTURE: &[&str] = &[
 ];
 
 /// Is `host` (already normalised) OS infrastructure that must stay reachable?
+///
+/// Certificate hosts are listed explicitly: a generic `ocsp*`/`crl*` label
+/// match would also exempt tracker hosts such as `ocsp.posthog.com`.
 pub fn is_infrastructure(host: &str) -> bool {
-    let first = host.split('.').next().unwrap_or("");
-    if first.starts_with("ocsp") || first.starts_with("crl") {
-        return true;
-    }
     INFRASTRUCTURE.iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.')))
 }
 
@@ -448,5 +458,16 @@ mod infra_tests {
         assert!(is_infrastructure("x.pki.goog"));
         assert!(!is_infrastructure("google.com"));
         assert!(!is_infrastructure("notpki.goog"));
+    }
+
+    #[test]
+    fn generic_ocsp_or_crl_labels_are_not_exempt() {
+        // Regression: any host whose first label starts with "ocsp"/"crl" used to bypass blocking.
+        assert!(!is_infrastructure("ocsp.posthog.com"));
+        assert!(!is_infrastructure("crl-x.posthog.com"));
+        assert!(!is_infrastructure("ocsp.tracker.example"));
+        assert!(is_infrastructure("ocsp.digicert.com"));
+        assert!(is_infrastructure("ocsp2.apple.com"));
+        assert!(is_infrastructure("ocsp.sectigo.com"));
     }
 }

@@ -1,4 +1,4 @@
-//! Runtime statistics (pure data; time is injected by the caller).
+//! Runtime statistics (pure data, time is injected by the caller).
 
 use super::policy::Verdict;
 use super::rules::Category;
@@ -7,6 +7,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 pub const RECENT_EVENTS: usize = 200;
 pub const TOP_N: usize = 25;
+/// Upper bound on distinct blocked hostnames kept for the top lists.
+pub const MAX_BLOCKED_HOSTS: usize = 10_000;
+/// Hosts dropped at once when the cap is reached (batch eviction keeps the
+/// cost of trimming amortised, the lowest counts go first).
+const EVICT_BATCH: usize = MAX_BLOCKED_HOSTS / 10;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryEvent {
@@ -73,6 +78,9 @@ impl Stats {
             if let Some(c) = category {
                 *self.by_category.entry(c).or_default() += 1;
             }
+            if !self.blocked_hosts.contains_key(host) && self.blocked_hosts.len() >= MAX_BLOCKED_HOSTS {
+                self.evict_lowest();
+            }
             let e = self
                 .blocked_hosts
                 .entry(host.to_string())
@@ -87,6 +95,21 @@ impl Stats {
                 self.recent.pop_front();
             }
             self.recent.push_back(QueryEvent { at_ms: now_ms, host: host.to_string(), blocked, category, detail });
+        }
+    }
+
+    /// Drops the `EVICT_BATCH` least-blocked hosts. Totals and per-category
+    /// counters are kept separately, so they stay exact.
+    fn evict_lowest(&mut self) {
+        let mut by_rank: Vec<(u64, u64, String)> =
+            self.blocked_hosts.values().map(|h| (h.count, h.last_ms, h.host.clone())).collect();
+        let k = EVICT_BATCH.min(by_rank.len());
+        if k == 0 {
+            return;
+        }
+        by_rank.select_nth_unstable(k - 1);
+        for (_, _, host) in by_rank.into_iter().take(k) {
+            self.blocked_hosts.remove(&host);
         }
     }
 
@@ -133,6 +156,27 @@ mod tests {
         assert_eq!(snap.by_category[&Category::Custom], RECENT_EVENTS as u64 + 10);
         assert_eq!(snap.worst_blocked[0].host, "x.test");
         assert!(snap.worst_blocked[0].detail.is_some());
+    }
+
+    #[test]
+    fn blocked_hosts_are_capped_and_totals_stay_exact() {
+        let mut s = Stats::new(0);
+        let b = Verdict::Blocked(BlockReason::UserBlocklist { pattern: "x".into() });
+        // One heavy host, then many one-off hosts that push past the cap.
+        for _ in 0..50 {
+            s.record(1, "heavy.test", &b, false);
+        }
+        let n = MAX_BLOCKED_HOSTS as u64 + 5_000;
+        for i in 0..n {
+            s.record(i, &format!("h{i}.test"), &b, false);
+        }
+        assert!(s.blocked_hosts.len() <= MAX_BLOCKED_HOSTS, "len {}", s.blocked_hosts.len());
+        assert!(s.blocked_hosts.contains_key("heavy.test"), "high-count hosts survive eviction");
+        let snap = s.snapshot();
+        assert_eq!(snap.blocked, n + 50);
+        assert_eq!(snap.total_queries, n + 50);
+        assert_eq!(snap.by_category[&Category::Custom], n + 50);
+        assert_eq!(snap.top_blocked[0].host, "heavy.test");
     }
 
     #[test]

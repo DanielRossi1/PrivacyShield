@@ -83,7 +83,7 @@ enum Cmd {
         #[arg(long)]
         import_policy: Option<PathBuf>,
     },
-    /// Turn the system-wide DNS capture on/off (used by the service unit; needs root).
+    /// Turn the system-wide DNS capture on/off (used by the service unit, needs root).
     #[command(hide = true)]
     DnsCapture { state: OnOff },
     /// Send one JSON command to the service (used by the desktop app through
@@ -122,13 +122,13 @@ fn load_config(explicit: Option<&PathBuf>, system: bool) -> (AppConfig, Paths) {
         }
     });
     let cfg = AppConfig::load(&file).unwrap_or_else(|e| {
-        eprintln!("warning: {e}; using defaults");
+        eprintln!("warning: {e}, using defaults");
         AppConfig::default()
     });
     (cfg, paths)
 }
 
-/// A client for the running daemon; tries every token file we can read.
+/// A client for the running daemon. Tries every token file we can read.
 pub fn remote(cfg: &AppConfig) -> RemoteShield {
     RemoteShield::with_tokens(cfg.control_addr(), Paths::client_token_candidates())
 }
@@ -229,10 +229,16 @@ fn run(cli: Cli) -> Result<(), String> {
                     if !sys.config_file.exists() {
                         cfg.save(&sys.config_file)?;
                     }
-                    if let Some(src) = import_policy.filter(|p| p.exists()) {
+                    if let Some(src) = import_policy {
                         if !sys.policy_file.exists() {
                             let bytes = std::fs::read(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-                            privacyshield_adapters::store::atomic_write(&sys.policy_file, &bytes)
+                            // Only a parsed and sanitised policy reaches the system store.
+                            let (clean, warnings) = service::sanitised_policy_json(&bytes)
+                                .map_err(|e| format!("refusing --import-policy {}: {e}", src.display()))?;
+                            for w in &warnings {
+                                eprintln!("warning: {w}");
+                            }
+                            privacyshield_adapters::store::atomic_write(&sys.policy_file, &clean)
                                 .map_err(|e| format!("{}: {e}", sys.policy_file.display()))?;
                         }
                     }
@@ -245,7 +251,7 @@ fn run(cli: Cli) -> Result<(), String> {
                         (Ok(msg), Ok(())) => Ok(msg),
                         (Ok(msg), Err(ce)) => Err(format!("{msg}, but cleanup failed: {ce}")),
                         (Err(ue), Ok(())) => Err(ue),
-                        (Err(ue), Err(ce)) => Err(format!("{ue}; cleanup failed: {ce}")),
+                        (Err(ue), Err(ce)) => Err(format!("{ue}, cleanup failed: {ce}")),
                     }
                 }
             }?;
@@ -288,7 +294,8 @@ fn clean(cfg: &AppConfig) -> Result<(), String> {
     use privacyshield_core::ports::Enforcer;
     let hosts = cfg.enforcers.hosts_path.clone().map(|path| HostsFileEnforcer { path }).unwrap_or_default();
     let mut errs = Vec::new();
-    for e in [&hosts as &dyn Enforcer, &FirewallEnforcer] {
+    let firewall = FirewallEnforcer::default();
+    for e in [&hosts as &dyn Enforcer, &firewall] {
         match e.clear() {
             Ok(()) => println!("cleared {}", e.name()),
             Err(err) => errs.push(format!("{}: {err}", e.name())),
@@ -301,7 +308,7 @@ fn clean(cfg: &AppConfig) -> Result<(), String> {
     if errs.is_empty() {
         Ok(())
     } else {
-        Err(errs.join("; "))
+        Err(errs.join(". "))
     }
 }
 
@@ -322,13 +329,13 @@ fn run_daemon(config: Option<&PathBuf>, system: bool, token_owner: Option<u32>) 
     );
     if !engine.has_control() {
         let msg = format!(
-            "control socket {} could not be started (is another process using it?); see log",
+            "control socket {} could not be started (is another process using it?). See log",
             cfg.control_addr()
         );
         engine.stop();
         return Err(msg);
     }
-    log::info!("PrivacyShield {} running; policy: {:?}", privacyshield_core::VERSION, engine.shield.policy().level);
+    log::info!("PrivacyShield {} running, policy: {:?}", privacyshield_core::VERSION, engine.shield.policy().level);
     let _ = rx.recv();
     log::info!("shutting down");
     engine.stop();
@@ -342,14 +349,14 @@ fn run_ui(cfg: AppConfig, paths: Paths) -> Result<(), String> {
 
 #[cfg(not(feature = "gui"))]
 fn run_ui(_cfg: AppConfig, _paths: Paths) -> Result<(), String> {
-    Err("this build has no GUI; use the CLI subcommands (see --help)".into())
+    Err("this build has no GUI. Use the CLI subcommands (see --help)".into())
 }
 
 pub fn describe(v: &Verdict) -> String {
     match v {
         Verdict::Allowed => "allowed".into(),
         Verdict::AllowedByUser { pattern } => format!("allowed (your allow list: {pattern})"),
-        Verdict::Blocked(r) => format!("BLOCKED — {}", r.summary()),
+        Verdict::Blocked(r) => format!("BLOCKED: {}", r.summary()),
     }
 }
 
@@ -357,7 +364,7 @@ fn print_status(st: &Status) {
     let p = &st.policy;
     println!("PrivacyShield {}", st.version);
     println!("  shield:      {}", if p.enabled { "ON" } else { "OFF" });
-    println!("  level:       {} — {}", p.level, p.level.description());
+    println!("  level:       {}: {}", p.level, p.level.description());
     println!(
         "  rules:       {} active / {} built-in (+{} IP rules)",
         st.active_rule_count, st.rule_count, st.ip_rule_count

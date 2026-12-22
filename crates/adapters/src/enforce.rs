@@ -10,7 +10,7 @@ const BEGIN: &str = "# >>> PrivacyShield >>> (managed block, do not edit)";
 const END: &str = "# <<< PrivacyShield <<<";
 
 /// Writes a managed section into the system hosts file.
-/// Exact hostnames only (hosts files have no wildcards); requires admin/root.
+/// Exact hostnames only (hosts files have no wildcards). Requires admin/root.
 pub struct HostsFileEnforcer {
     pub path: PathBuf,
 }
@@ -79,7 +79,7 @@ impl HostsFileEnforcer {
         match std::fs::read_to_string(&self.path) {
             Ok(content) => Ok(content),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-            Err(e) => Err(PortError(format!("cannot read {} ({e}); run as administrator/root", self.path.display()))),
+            Err(e) => Err(PortError(format!("cannot read {} ({e}). Run as administrator/root", self.path.display()))),
         }
     }
 
@@ -89,7 +89,7 @@ impl HostsFileEnforcer {
         }
         // Write in place (not rename): keeps owner/ACL/SELinux label of the hosts file.
         std::fs::write(&self.path, new)
-            .map_err(|e| PortError(format!("cannot write {} ({e}); run as administrator/root", self.path.display())))?;
+            .map_err(|e| PortError(format!("cannot write {} ({e}). Run as administrator/root", self.path.display())))?;
         flush_dns_cache();
         Ok(())
     }
@@ -143,8 +143,39 @@ pub fn flush_dns_cache() {
 
 /// Blocks literal IPs (cloud metadata etc.) with the native firewall:
 /// nftables on Linux, `netsh advfirewall` on Windows, a pf anchor on macOS.
+///
+/// Remembers the IP set it last applied successfully, so policy changes that
+/// leave the IP rules alone do not spawn the firewall tool again.
 #[derive(Default)]
-pub struct FirewallEnforcer;
+pub struct FirewallEnforcer {
+    applied: std::sync::Mutex<Option<String>>,
+}
+
+/// Canonical key of the rules an IP set produces (the set is ordered).
+fn ip_key(plan: &EnforcementPlan) -> String {
+    plan.ips.iter().map(String::as_str).collect::<Vec<_>>().join(",")
+}
+
+impl FirewallEnforcer {
+    /// Applies the rules unless `key` equals the last successful apply.
+    /// Any failure, and any clear, forget that state so the next apply runs.
+    fn apply_keyed(&self, key: String, run: impl FnOnce() -> PortResult<()>) -> PortResult<()> {
+        let mut applied = self.applied.lock().unwrap_or_else(|e| e.into_inner());
+        if applied.as_deref() == Some(key.as_str()) {
+            return Ok(());
+        }
+        *applied = None;
+        run()?;
+        *applied = Some(key);
+        Ok(())
+    }
+
+    fn clear_keyed(&self, run: impl FnOnce() -> PortResult<()>) -> PortResult<()> {
+        let mut applied = self.applied.lock().unwrap_or_else(|e| e.into_inner());
+        *applied = None;
+        run()
+    }
+}
 
 const NFT_TABLE: &str = "privacyshield";
 const WIN_RULE: &str = "PrivacyShield-IP-block";
@@ -178,46 +209,54 @@ impl Enforcer for FirewallEnforcer {
         if plan.ips.is_empty() {
             return self.clear();
         }
-        let ips: Vec<&str> = plan.ips.iter().map(String::as_str).collect();
-        if cfg!(target_os = "linux") {
-            run("nft", &["-f", "-"], Some(&nft_script(plan)))
-        } else if cfg!(windows) {
-            let _ = run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={WIN_RULE}")], None);
-            run(
-                "netsh",
-                &[
-                    "advfirewall",
-                    "firewall",
-                    "add",
-                    "rule",
-                    &format!("name={WIN_RULE}"),
-                    "dir=out",
-                    "action=block",
-                    &format!("remoteip={}", ips.join(",")),
-                ],
-                None,
-            )
-        } else if cfg!(target_os = "macos") {
-            let rules = format!("block drop out quick to {{ {} }}\n", ips.join(", "));
-            run("pfctl", &["-a", PF_ANCHOR, "-f", "-"], Some(&rules))?;
-            let _ = run("pfctl", &["-E"], None);
-            Ok(())
-        } else {
-            Err(PortError("firewall enforcement not supported on this OS".into()))
-        }
+        self.apply_keyed(ip_key(plan), || apply_rules(plan))
     }
 
     fn clear(&self) -> PortResult<()> {
-        if cfg!(target_os = "linux") {
-            run("nft", &["-f", "-"], Some(&nft_script(&EnforcementPlan::default())))
-        } else if cfg!(windows) {
-            let _ = run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={WIN_RULE}")], None);
-            Ok(())
-        } else if cfg!(target_os = "macos") {
-            run("pfctl", &["-a", PF_ANCHOR, "-F", "all"], None)
-        } else {
-            Ok(())
-        }
+        self.clear_keyed(clear_rules)
+    }
+}
+
+fn apply_rules(plan: &EnforcementPlan) -> PortResult<()> {
+    let ips: Vec<&str> = plan.ips.iter().map(String::as_str).collect();
+    if cfg!(target_os = "linux") {
+        run("nft", &["-f", "-"], Some(&nft_script(plan)))
+    } else if cfg!(windows) {
+        let _ = run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={WIN_RULE}")], None);
+        run(
+            "netsh",
+            &[
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                &format!("name={WIN_RULE}"),
+                "dir=out",
+                "action=block",
+                &format!("remoteip={}", ips.join(",")),
+            ],
+            None,
+        )
+    } else if cfg!(target_os = "macos") {
+        let rules = format!("block drop out quick to {{ {} }}\n", ips.join(", "));
+        run("pfctl", &["-a", PF_ANCHOR, "-f", "-"], Some(&rules))?;
+        let _ = run("pfctl", &["-E"], None);
+        Ok(())
+    } else {
+        Err(PortError("firewall enforcement not supported on this OS".into()))
+    }
+}
+
+fn clear_rules() -> PortResult<()> {
+    if cfg!(target_os = "linux") {
+        run("nft", &["-f", "-"], Some(&nft_script(&EnforcementPlan::default())))
+    } else if cfg!(windows) {
+        let _ = run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={WIN_RULE}")], None);
+        Ok(())
+    } else if cfg!(target_os = "macos") {
+        run("pfctl", &["-a", PF_ANCHOR, "-F", "all"], None)
+    } else {
+        Ok(())
     }
 }
 
@@ -265,6 +304,34 @@ mod tests {
         let e = HostsFileEnforcer { path: path.clone() };
         assert!(e.apply(&plan(&["x.com"], &[])).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original, "unreadable file must not be overwritten");
+    }
+
+    #[test]
+    fn firewall_skips_unchanged_rules_only() {
+        use std::cell::Cell;
+        let fw = FirewallEnforcer::default();
+        let runs = Cell::new(0);
+        let ok = || -> PortResult<()> {
+            runs.set(runs.get() + 1);
+            Ok(())
+        };
+        let key = |ips: &[&str]| ip_key(&plan(&[], ips));
+        let a = key(&["169.254.169.254/32"]);
+        fw.apply_keyed(a.clone(), ok).unwrap();
+        assert_eq!(runs.get(), 1, "first apply always runs");
+        fw.apply_keyed(a.clone(), ok).unwrap();
+        assert_eq!(runs.get(), 1, "identical rules are skipped");
+        fw.apply_keyed(key(&["10.0.0.1/32"]), ok).unwrap();
+        assert_eq!(runs.get(), 2, "changed rules run");
+        fw.clear_keyed(ok).unwrap();
+        assert_eq!(runs.get(), 3);
+        fw.apply_keyed(key(&["10.0.0.1/32"]), ok).unwrap();
+        assert_eq!(runs.get(), 4, "first apply after clear runs");
+        let failing = || -> PortResult<()> { Err(PortError("nft: boom".into())) };
+        fw.apply_keyed(key(&["10.0.0.2/32"]), failing).unwrap_err();
+        fw.apply_keyed(key(&["10.0.0.2/32"]), ok).unwrap();
+        assert_eq!(runs.get(), 5, "apply after an error runs again");
+        assert_eq!(ip_key(&plan(&[], &["b", "a"])), ip_key(&plan(&[], &["a", "b"])), "order-independent key");
     }
 
     #[test]

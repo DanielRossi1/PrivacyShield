@@ -2,7 +2,13 @@
 set -e
 if [ "$1" = "configure" ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
+  # Never rewrite the unit here (it may belong to another installation or user).
+  # Restart a running service so it uses the upgraded binary.
+  if systemctl is-active --quiet privacyshield.service 2>/dev/null; then
+    systemctl restart privacyshield.service || true
+  fi
   echo "PrivacyShield installed. Enable the background service with:"
-  echo "  sudo systemctl enable --now privacyshield   (or: sudo privacyshield service install)"
+  echo "  sudo privacyshield service install   (recommended: sets desktop control permissions)"
+  echo "  or: sudo systemctl enable --now privacyshield"
 fi
 exit 0

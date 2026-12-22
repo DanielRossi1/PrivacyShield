@@ -62,7 +62,7 @@ impl ShieldBuilder {
         let (policy, store_error) = match store.load() {
             Ok(Some(p)) => {
                 let (p, warnings) = sanitize_policy(p);
-                let err = (!warnings.is_empty()).then(|| warnings.join("; "));
+                let err = (!warnings.is_empty()).then(|| warnings.join(". "));
                 (p, err)
             }
             Ok(None) => (Policy::default(), None),
@@ -91,9 +91,9 @@ impl ShieldBuilder {
     }
 }
 
-/// Normalises persisted user lists and drops entries that are invalid for
+/// Normalises user lists and drops entries that are invalid for
 /// hosts-file rendering (e.g. from a manually edited or corrupt store).
-fn sanitize_policy(mut policy: Policy) -> (Policy, Vec<String>) {
+pub fn sanitize_policy(mut policy: Policy) -> (Policy, Vec<String>) {
     policy.disabled_categories.remove(&Category::Custom);
     let mut warnings = Vec::new();
     for (name, set) in [("allowlist", &mut policy.allowlist), ("blocklist", &mut policy.blocklist)] {
@@ -152,6 +152,14 @@ impl Shield {
     /// Lets a driving adapter (DNS server, control socket) advertise itself in `status`.
     pub fn register_frontend(&self, description: impl Into<String>) {
         self.frontends.lock().unwrap_or_else(|e| e.into_inner()).push(description.into());
+    }
+
+    /// Replaces every frontend entry starting with `prefix` by `description`
+    /// (e.g. "DNS filter OFF" once the filter comes up later).
+    pub fn replace_frontend(&self, prefix: &str, description: impl Into<String>) {
+        let mut list = self.frontends.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|f| !f.starts_with(prefix));
+        list.push(description.into());
     }
 
     /// Remove everything installed by enforcers (call on shutdown/uninstall).
@@ -290,7 +298,7 @@ impl ShieldControl for Shield {
             Command::SetCategory { category, enabled } => {
                 if category == Category::Custom && !enabled {
                     return Response::Error(
-                        "the Custom category cannot be disabled; edit the custom lists instead".into(),
+                        "the Custom category cannot be disabled. Edit the custom lists instead".into(),
                     );
                 }
                 self.mutate(|p| {

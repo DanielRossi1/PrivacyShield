@@ -146,7 +146,7 @@ impl RuleSource for ListDirectory {
         if errors.is_empty() {
             Ok(set)
         } else {
-            Err(PortError(errors.join("; ")))
+            Err(PortError(errors.join(". ")))
         }
     }
     fn load_with_errors(&self) -> (PortResult<RuleSet>, Vec<String>) {
@@ -230,5 +230,45 @@ mod tests {
         assert!(parse_rules_toml(bad).is_err());
         let ok = "[[rules]]\npattern = \"oss-*.aliyuncs.com\"\nkind = \"glob\"\nlevel = 2\ncategory = \"cloud_storage\"\nreason = \"x\"\n";
         assert!(parse_rules_toml(ok).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod certificate_host_tests {
+    use super::*;
+    use privacyshield_core::domain::{BlockLevel, Policy, RuleIndex};
+
+    fn built_in() -> RuleIndex {
+        RuleIndex::new(EmbeddedRules.load().expect("built-in rules parse"))
+    }
+
+    #[test]
+    fn certificate_checks_stay_reachable_at_strictest_level() {
+        // Regression: a generic "ocsp*"/"crl*" exemption let tracker hosts through,
+        // and the built-in rules must not block real certificate hosts.
+        let index = built_in();
+        let strict = Policy { level: BlockLevel::Paranoid, ..Policy::default() };
+        for host in [
+            "ocsp.digicert.com",
+            "crl3.digicert.com",
+            "ocsp2.apple.com",
+            "ocsp.apple.com",
+            "ocsp.sectigo.com",
+            "ocsp.pki.goog",
+            "ocsp.int-x3.letsencrypt.org",
+            "ocsp.godaddy.com",
+            "oneocsp.microsoft.com",
+            "crl.microsoft.com",
+        ] {
+            assert!(!strict.evaluate(&index, host).is_blocked(), "{host} must stay reachable");
+        }
+    }
+
+    #[test]
+    fn ocsp_and_crl_labels_on_trackers_are_blocked() {
+        let index = built_in();
+        let strict = Policy { level: BlockLevel::Paranoid, ..Policy::default() };
+        assert!(strict.evaluate(&index, "ocsp.posthog.com").is_blocked());
+        assert!(strict.evaluate(&index, "crl-x.posthog.com").is_blocked());
     }
 }

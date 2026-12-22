@@ -98,7 +98,7 @@ pub struct ControlServer {
 }
 
 impl ControlServer {
-    /// `token` authorises ordinary changes; if `admin_token` is set, changes
+    /// `token` authorises ordinary changes. If `admin_token` is set, changes
     /// that weaken protection are accepted only with it (tamper protection).
     pub fn start(
         control: Arc<dyn ShieldControl>,
@@ -182,13 +182,39 @@ fn authorise(req: &Request, control: &dyn ShieldControl, token: &str, admin: Opt
     Ok(())
 }
 
-/// Limits a single request line to 4 MiB to avoid unbounded memory use.
+/// Largest request the daemon accepts (one line, per connection).
+pub const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
+/// Host payload per import request. Leaves headroom under [`MAX_REQUEST_BYTES`]
+/// for the JSON envelope and escaping.
+pub const IMPORT_CHUNK_BYTES: usize = 3 * 1024 * 1024;
+
+/// Limits a single request line to [`MAX_REQUEST_BYTES`] to avoid unbounded memory use.
 trait TakeLimit: std::io::Read + Sized {
     fn take_while_limit(self) -> std::io::Take<Self> {
-        self.take(4 * 1024 * 1024)
+        self.take(MAX_REQUEST_BYTES)
     }
 }
 impl TakeLimit for TcpStream {}
+
+/// Splits host names into consecutive slices whose JSON encoding fits in
+/// `budget` bytes each (a quoted string plus a comma per host).
+pub fn chunk_hosts(hosts: &[String], budget: usize) -> Vec<&[String]> {
+    let mut chunks = Vec::new();
+    let (mut start, mut used) = (0, 0usize);
+    for (i, h) in hosts.iter().enumerate() {
+        let cost = h.len() + 3;
+        if i > start && used + cost > budget {
+            chunks.push(&hosts[start..i]);
+            start = i;
+            used = 0;
+        }
+        used += cost;
+    }
+    if start < hosts.len() {
+        chunks.push(&hosts[start..]);
+    }
+    chunks
+}
 
 /// Client implementation of the driving port.
 pub struct RemoteShield {
@@ -228,8 +254,26 @@ impl RemoteShield {
     }
 }
 
-impl ShieldControl for RemoteShield {
-    fn execute(&self, cmd: Command) -> Response {
+impl RemoteShield {
+    /// Imports in several requests so large lists stay under the daemon's
+    /// request cap. Stops at the first failing chunk and reports how many
+    /// hosts had been applied before it.
+    fn import_chunked(&self, hosts: Vec<String>) -> Response {
+        let total = hosts.len();
+        let mut applied = 0usize;
+        for chunk in chunk_hosts(&hosts, IMPORT_CHUNK_BYTES) {
+            match self.send(Command::ImportBlock { hosts: chunk.to_vec() }) {
+                Response::Ok => applied += chunk.len(),
+                Response::Error(e) => {
+                    return Response::Error(format!("import stopped after {applied} of {total} hosts: {e}"))
+                }
+                other => return other,
+            }
+        }
+        Response::Ok
+    }
+
+    fn send(&self, cmd: Command) -> Response {
         let unreachable = |e: std::io::Error| Response::Error(format!("daemon unreachable at {}: {e}", self.addr));
         if cmd.is_read_only() {
             return self.call(cmd, None).unwrap_or_else(unreachable);
@@ -249,9 +293,50 @@ impl ShieldControl for RemoteShield {
     }
 }
 
+impl ShieldControl for RemoteShield {
+    fn execute(&self, cmd: Command) -> Response {
+        match cmd {
+            Command::ImportBlock { hosts } => self.import_chunked(hosts),
+            cmd => self.send(cmd),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunks_fit_the_budget_and_cover_every_host() {
+        let hosts: Vec<String> = (0..200_000).map(|i| format!("tracker-{i}.analytics.example.net")).collect();
+        let chunks = chunk_hosts(&hosts, IMPORT_CHUNK_BYTES);
+        assert!(chunks.len() > 1, "200k hosts need several requests");
+        let mut seen = 0;
+        for c in &chunks {
+            let json = serde_json::to_string(&Command::ImportBlock { hosts: c.to_vec() }).unwrap();
+            assert!((json.len() as u64) < MAX_REQUEST_BYTES, "chunk of {} bytes", json.len());
+            seen += c.len();
+        }
+        assert_eq!(seen, hosts.len());
+        assert!(chunk_hosts(&[], IMPORT_CHUNK_BYTES).is_empty());
+    }
+
+    #[test]
+    fn large_import_is_applied_in_chunks() {
+        // Regression: one request above the 4 MiB cap was rejected outright.
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("token");
+        let token = load_or_create_token(&token_path, None).unwrap();
+        let shield: Arc<dyn ShieldControl> =
+            Arc::new(Shield::builder(Arc::new(SystemClock)).source(EmbeddedRules).build());
+        let srv = ControlServer::start(shield.clone(), "127.0.0.1:0".parse().unwrap(), token, None).unwrap();
+        let client = RemoteShield::new(srv.addr, token_path);
+        let hosts: Vec<String> = (0..200_000).map(|i| format!("bulk-{i:06}.import-test.example")).collect();
+        assert_eq!(client.execute(Command::ImportBlock { hosts }), Response::Ok);
+        let Response::Status(st) = shield.execute(Command::Status) else { panic!() };
+        assert_eq!(st.policy.blocklist.len(), 200_000);
+        srv.stop();
+    }
 
     #[test]
     fn weakening_needs_admin_token() {

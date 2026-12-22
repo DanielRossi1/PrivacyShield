@@ -8,10 +8,10 @@
 //! gets captured. DNS over IPv6 and DNS-over-TLS (853) are rejected so clients
 //! fall back to plain IPv4 DNS, which we see.
 //!
-//! The rules live in their own table so they can be removed atomically; the
+//! The rules live in their own table so they can be removed atomically. The
 //! systemd unit removes them in `ExecStopPost` even if the daemon crashes.
 
-use crate::dns::server::UPSTREAM_MARK;
+use crate::dns::server::{set_capture_active, UPSTREAM_MARK};
 use crate::enforce::run;
 use privacyshield_core::ports::{PortError, PortResult};
 
@@ -59,6 +59,7 @@ impl DnsRedirect {
             return Err(PortError("system-wide DNS capture is only automatic on Linux".into()));
         }
         run("nft", &["-f", "-"], Some(&nft_script(listen_port)))?;
+        set_capture_active(true);
         crate::enforce::flush_dns_cache();
         Ok(())
     }
@@ -68,6 +69,7 @@ impl DnsRedirect {
             return Ok(());
         }
         run("nft", &["-f", "-"], Some(&clear_script()))?;
+        set_capture_active(false);
         crate::enforce::flush_dns_cache();
         Ok(())
     }
