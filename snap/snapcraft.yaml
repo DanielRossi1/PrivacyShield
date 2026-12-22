@@ -1,7 +1,7 @@
 name: privacyshield
 title: PrivacyShield
 base: core22
-version: "0.1.0"
+version: "0.1.1"
 summary: Block telemetry and data exfiltration from local AI models
 description: |
   PrivacyShield is a local network filter that stops locally-run AI models,
@@ -87,7 +87,7 @@ icon: snap/gui/privacyshield.png
 apps:
   privacyshield:
     command: bin/privacyshield
-    desktop: usr/share/applications/privacyshield.desktop
+    desktop: usr/share/applications/io.github.danielrossi1.privacyshield.desktop
 
 parts:
   privacyshield:
@@ -126,7 +126,7 @@ parts:
     plugin: dump
     source: packaging/snap
     organize:
-      privacyshield.desktop: usr/share/applications/privacyshield.desktop
+      io.github.danielrossi1.privacyshield.desktop: usr/share/applications/io.github.danielrossi1.privacyshield.desktop
   icons:
     plugin: dump
     source: packaging/linux

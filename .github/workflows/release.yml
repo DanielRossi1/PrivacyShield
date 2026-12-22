@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version without the leading v (e.g. 0.1.0); auto uses Cargo.toml"
+        description: "Version without the leading v (e.g. 0.1.1). Auto uses Cargo.toml"
         required: false
         default: "auto"
         type: string
@@ -69,10 +69,13 @@ jobs:
           sudo apt-get update && sudo apt-get install -y file
           D=AppDir
           install -Dm755 target/release/privacyshield $D/usr/bin/privacyshield
-          install -Dm644 packaging/linux/privacyshield.desktop $D/privacyshield.desktop
-          install -Dm644 packaging/linux/privacyshield.desktop $D/usr/share/applications/privacyshield.desktop
+          install -Dm644 packaging/linux/io.github.danielrossi1.privacyshield.desktop $D/io.github.danielrossi1.privacyshield.desktop
+          install -Dm644 packaging/linux/io.github.danielrossi1.privacyshield.desktop $D/usr/share/applications/io.github.danielrossi1.privacyshield.desktop
           install -Dm644 packaging/linux/privacyshield.svg $D/privacyshield.svg
           install -Dm644 packaging/linux/privacyshield.svg $D/usr/share/icons/hicolor/scalable/apps/privacyshield.svg
+          install -Dm644 packaging/linux/io.github.danielrossi1.privacyshield.metainfo.xml $D/usr/share/metainfo/io.github.danielrossi1.privacyshield.appdata.xml
+          install -Dm644 snap/gui/privacyshield.png $D/privacyshield.png
+          ln -sfn privacyshield.png $D/.DirIcon
           install -Dm755 packaging/linux/AppRun $D/AppRun
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
@@ -155,29 +158,6 @@ jobs:
         with:
           name: macos
           path: dist/*
-
-  snap-store:
-    needs: [version, linux]
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
-    steps:
-      - name: Download Linux snap
-        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: linux
-          path: dist
-      - name: Publish to Snap Store
-        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
-        uses: snapcore/action-publish@v1
-        with:
-          snap: dist/PrivacyShield-${{ needs.version.outputs.version }}-amd64.snap
-          release: stable
-      - name: Update Snap Store metadata
-        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
-        run: snapcraft upload-metadata --force "dist/PrivacyShield-${{ needs.version.outputs.version }}-amd64.snap"
 
   publish:
     needs: [version, linux, windows, macos]

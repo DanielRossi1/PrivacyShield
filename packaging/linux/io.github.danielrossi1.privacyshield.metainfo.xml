@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.danielrossi1.privacyshield</id>
+  <name>PrivacyShield</name>
+  <summary>Block telemetry and data exfiltration from local AI models</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>Blocks telemetry and outbound requests to external services from locally-run AI models and their tools.</p>
+    <p>Local DNS filtering, hosts file and firewall enforcement, selectable blocking levels, live telemetry and a tiny always-on-top widget.</p>
+  </description>
+  <launchable type="desktop-id">io.github.danielrossi1.privacyshield.desktop</launchable>
+  <url type="homepage">https://github.com/DanielRossi1/PrivacyShield</url>
+  <url type="bugtracker">https://github.com/DanielRossi1/PrivacyShield/issues</url>
+  <categories>
+    <category>Network</category>
+    <category>Security</category>
+  </categories>
+</component>

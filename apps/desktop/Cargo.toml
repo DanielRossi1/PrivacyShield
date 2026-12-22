@@ -44,8 +44,9 @@ priority = "optional"
 extended-description = "PrivacyShield filters DNS and blocks telemetry, vendor clouds and exfiltration endpoints that local AI models and tools may contact. Includes a tiny always-on-top overlay, a CLI and a systemd service."
 assets = [
   ["target/release/privacyshield", "usr/bin/", "755"],
-  ["../../packaging/linux/privacyshield.desktop", "usr/share/applications/", "644"],
+  ["../../packaging/linux/io.github.danielrossi1.privacyshield.desktop", "usr/share/applications/", "644"],
   ["../../packaging/linux/privacyshield.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../../packaging/linux/io.github.danielrossi1.privacyshield.metainfo.xml", "usr/share/metainfo/", "644"],
   ["../../packaging/linux/privacyshield.service", "lib/systemd/system/", "644"],
   ["../../README.md", "usr/share/doc/privacyshield/README.md", "644"],
 ]

@@ -4,3 +4,4 @@
 /dist
 /snap/stage/
 packaging/snap/stage/
+*.snap

@@ -9,3 +9,4 @@ Terminal=false
 Categories=Network;Security;Utility;
 Keywords=privacy;ai;llm;firewall;dns;telemetry;
 StartupNotify=true
+StartupWMClass=privacyshield
