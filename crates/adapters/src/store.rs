@@ -204,6 +204,7 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(std::fs::read(&backups[0]).unwrap(), damaged, "backup holds the original bytes");
+        #[cfg(unix)]
         assert_eq!(mode_of(&backups[0]), 0o640, "backup keeps permissions");
 
         // A restart loop must not pile up copies of the same damaged file.
@@ -217,6 +218,7 @@ mod tests {
         // Saving after a corrupt load is allowed: the damaged file is already preserved.
         store.save(&Policy::default()).unwrap();
         assert_eq!(store.load().unwrap(), Some(Policy::default()));
+        #[cfg(unix)]
         assert_eq!(mode_of(&path), 0o640, "replaced policy keeps permissions");
         assert_eq!(std::fs::read(&backups[0]).unwrap(), damaged);
     }
@@ -250,11 +252,6 @@ mod tests {
 
     #[cfg(not(unix))]
     fn set_mode(_: &Path, _: u32) {}
-
-    #[cfg(not(unix))]
-    fn mode_of(_: &Path) -> u32 {
-        0
-    }
 
     #[test]
     fn temp_paths_are_unique() {

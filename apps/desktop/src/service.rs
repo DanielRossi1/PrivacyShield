@@ -848,7 +848,8 @@ mod tests {
 
     #[test]
     fn appimage_is_trusted_only_inside_a_real_mount() {
-        let exists = |p: &Path| matches!(p.to_str(), Some("/tmp/.mount_pA/AppRun") | Some("/home/d/PS.AppImage"));
+        // Compared as paths (component by component), so the test holds on every OS.
+        let exists = |p: &Path| p == Path::new("/tmp/.mount_pA/AppRun") || p == Path::new("/home/d/PS.AppImage");
         let appimage = Path::new("/home/d/PS.AppImage");
         assert_eq!(
             trusted_appimage(

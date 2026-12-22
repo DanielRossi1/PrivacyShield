@@ -28,6 +28,7 @@ fn clamp_to_screen(p: Pos2, desktop: Vec2) -> Pos2 {
 }
 
 /// Pixels to points for the desktop size.
+#[cfg(any(target_os = "linux", test))]
 fn desktop_points_from(px: Vec2, pixels_per_point: f32) -> Vec2 {
     px / pixels_per_point.max(0.1)
 }

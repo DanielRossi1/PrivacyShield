@@ -21,6 +21,7 @@ pub const UPSTREAM_MARK: u32 = 0x5053_4844;
 /// True while the system-wide DNS capture redirects port 53 into the filter.
 /// Set by [`crate::redirect::DnsRedirect`].
 static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "linux")]
 static MARK_FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_capture_active(active: bool) {
@@ -269,9 +270,10 @@ mod tests {
         srv.stop();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn unmarked_upstream_fails_only_while_capture_is_active() {
-        // Only meaningful where the mark cannot be set (unprivileged Linux).
+        // Only meaningful where the mark is applied (Linux). Elsewhere the mark is a no-op.
         let upstream = UdpSocket::bind("127.0.0.1:0").unwrap();
         let up_addr = upstream.local_addr().unwrap();
         upstream.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
@@ -284,7 +286,7 @@ mod tests {
                 let _ = upstream.send_to(&r, peer);
             }
         });
-        if cfg!(target_os = "linux") && !mark_would_fail() {
+        if !mark_would_fail() {
             h.join().unwrap();
             return; // running with CAP_NET_ADMIN: the strict path cannot be exercised
         }
