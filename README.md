@@ -53,7 +53,7 @@ All artifacts are built by CI on every release: see
 **Debian / Ubuntu / derivatives**
 
 ```bash
-sudo apt install ./privacyshield_0.1.0_amd64.deb
+sudo apt install ./privacyshield_0.1.1_amd64.deb
 # To enable the system service with the right permissions:
 sudo privacyshield service install
 ```
@@ -61,35 +61,37 @@ sudo privacyshield service install
 **AppImage**
 
 ```bash
-chmod +x PrivacyShield-0.1.0-x86_64.AppImage
-./PrivacyShield-0.1.0-x86_64.AppImage
+chmod +x PrivacyShield-0.1.1-x86_64.AppImage
+./PrivacyShield-0.1.1-x86_64.AppImage
 ```
 
 **Snap**
 
-The snap uses `confinement: classic` because it must manage the service, hosts file and firewall rules.
+The snap is distributed only through the [GitHub releases](https://github.com/DanielRossi1/PrivacyShield/releases),
+not the Snap Store. It uses `confinement: classic` because it must manage the service, hosts file and firewall rules.
+Install the downloaded file with `--dangerous --classic`:
 
 ```bash
-sudo snap install --dangerous --classic ./PrivacyShield-0.1.0-amd64.snap
+sudo snap install --dangerous --classic ./PrivacyShield-0.1.1-amd64.snap
 privacyshield            # opens the interface
 ```
 
 **Tarball**
 
 ```bash
-tar -xzf privacyshield-0.1.0-linux-x86_64.tar.gz
+tar -xzf privacyshield-0.1.1-linux-x86_64.tar.gz
 ./privacyshield
 ```
 
 **Windows**
 
-Run `PrivacyShield-0.1.0-windows-x86_64.exe` (portable). To install the system service, open an elevated
+Run `PrivacyShield-0.1.1-windows-x86_64.exe` (portable). To install the system service, open an elevated
 command prompt and run `privacyshield.exe service install`. The `.zip` package contains the executable with the
 embedded Windows icon and the README.
 
 **macOS**
 
-Open `PrivacyShield-0.1.0-macos-universal.dmg` and drag `PrivacyShield.app` to Applications. The build is
+Open `PrivacyShield-0.1.1-macos-universal.dmg` and drag `PrivacyShield.app` to Applications. The build is
 ad-hoc signed: if Gatekeeper blocks it, run once:
 
 ```bash
@@ -108,11 +110,11 @@ For the system service, open the app and click **Enable system protection** (or 
 - **Overview**: protection status, blocked-request counter with sparkline, inspected DNS queries, active rules,
   level selector and a summary of worst blocks, highest-risk categories, most-blocked destinations and latest blocks.
 - **Telemetry** (dedicated page): refreshes automatically every second with
-  - **Live blocked requests** feed: host, category, risk level, relative time and hover details;
+  - **Live blocked requests** feed: host, category, risk level, relative time and hover details.
   - **Worst blocked destinations**: destinations sorted by category severity (Cloud metadata, Exfiltration sinks,
-    Documented incidents, …) with risk score and count;
-  - **Highest-risk categories blocked**: categories that actually have blocked requests, sorted by risk;
-  - **Most blocked destinations**: ranking by number of blocked requests;
+    Documented incidents, …) with risk score and count.
+  - **Highest-risk categories blocked**: categories that actually have blocked requests, sorted by risk.
+  - **Most blocked destinations**: ranking by number of blocked requests.
   - live counters for total blocked, blocked in the last minute, inspected requests and blocked percentage.
 - **Categories**: turn the 15 rule families on or off (the personal block-list is always active).
 - **Lists**: personal allow-list, personal block-list, domain check, and import of hosts/domain/AdBlock files.
@@ -124,10 +126,10 @@ For the system service, open the app and click **Enable system protection** (or 
 A borderless **300×112 px** window with real rounded corners (via X Shape on X11), always on top and draggable:
 
 - appears automatically when the main window is **minimized** or moves **behind other apps**
-  (focus loss / occlusion), without stealing focus from the foreground app;
-- shows status, blocked count, sparkline, on/off switch, clickable level selector and the last blocked host;
-- double-click or the **Open** button brings the main window back to the foreground;
-- right-click to open PrivacyShield, hide the widget or quit;
+  (focus loss or occlusion), without stealing focus from the foreground app.
+- shows status, blocked count, sparkline, on/off switch, clickable level selector and the last blocked host.
+- double-click or the **Open** button brings the main window back to the foreground.
+- right-click to open PrivacyShield, hide the widget or quit.
 - settings: show in background, always on top, opacity, start minimized, and a "Show the widget now" button.
 
 On Linux the app uses X11/XWayland by default to support always-on-top, focus detection and widget shaping
@@ -150,11 +152,11 @@ Besides the level you can:
 
 - enable/disable any of the **15 categories** (Telemetry, Analytics, Crash reporting, Documented incidents,
   AI vendor clouds, Cloud AI APIs, Model hubs, Update checks, LLM tracing, Exfiltration sinks, Tunnel, Cloud
-  storage, Cloud metadata, DNS bypass, AI companies); the `Custom` category and the personal block-list always
-  stay active while the shield is on;
-- manage an **allow-list** that always wins and a **personal block-list** (subdomains included);
-- **import** hosts files, domain lists or AdBlock rules;
-- load external `.txt`, `.hosts` or `.toml` lists from the `lists/` directory;
+  storage, Cloud metadata, DNS bypass, AI companies). The `Custom` category and the personal block-list always
+  stay active while the shield is on.
+- manage an **allow-list** that always wins and a **personal block-list** (subdomains included).
+- **import** hosts files, domain lists or AdBlock rules.
+- load external `.txt`, `.hosts` or `.toml` lists from the `lists/` directory.
 - choose whether to log allowed requests too, and reset statistics.
 
 The full research on incidents and telemetry is in [`docs/RESEARCH.md`](docs/RESEARCH.md).
@@ -165,26 +167,41 @@ The full research on incidents and telemetry is in [`docs/RESEARCH.md`](docs/RES
 
 1. **Local DNS filter** on `127.0.0.1:53` (UDP and TCP): answers `0.0.0.0`/`::` for blocked domains, forwards
    everything else to upstream resolvers (Quad9 by default), supports suffix, wildcard and glob rules, and records
-   live statistics. With the Linux service, DNS traffic is captured automatically via nftables; on other systems
+   live statistics. With the Linux service, DNS traffic is captured automatically via nftables. On other systems
    `privacyshield dns-setup` explains how to configure the resolver.
 2. **Hosts file**: managed section (`# >>> PrivacyShield >>>`) with base domains, also effective for apps that
    ignore the system resolver.
 3. **Firewall**: blocks cloud metadata endpoints by IP (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`)
    and public DoH/DoT resolvers at the Paranoid level (nftables on Linux, netsh on Windows, pf on macOS).
-4. **Allow-list**: always wins. System infrastructure domains (NTP, certificates, OS updates) are exempt from
-   built-in rules.
+4. **Allow-list**: always wins. System infrastructure domains (NTP, certificate authorities' OCSP/CRL hosts, OS updates)
+   are exempt from built-in rules. The exemption is an explicit host list, so tracker hosts with an `ocsp` or `crl`
+   label (for example `ocsp.posthog.com`) are still blocked.
+5. **Startup retry**: if the DNS port is busy at startup, the filter is retried every 3 seconds and comes up as soon
+   as the port is free.
 
 ### Security and privacy
 
 - Service control runs over a **loopback-only** JSON socket (`127.0.0.1:47811`).
+- The service does not run a user-writable binary as root. If the running program is in a home directory, an AppImage
+  mount, or any path whose directories are not root-owned or are writable by others, `service install` copies it to
+  `/usr/local/libexec/privacyshield/privacyshield` (or `/opt/privacyshield/privacyshield` when that location is not
+  usable) and the unit runs the canonical path of that copy. The copy is written atomically with mode 0755, replaced on
+  reinstall (the old copy is removed only after the new unit has restarted) and removed by uninstall. On macOS it is
+  `/Library/PrivilegedHelperTools/dev.privacyshield.daemon`. The snap runs `/snap/privacyshield/current/bin/privacyshield`,
+  and the `.deb` runs `/usr/bin/privacyshield`.
+- Known limitation: until the root copy exists, the program you start is run as root through pkexec, the macOS
+  authorisation prompt, or UAC, which includes `service install` (it creates the copy). Afterwards, other elevated
+  commands use the verified root copy. Windows still runs the scheduled task from the executable's current location.
 - Commands that change state require a token in `control.token` (permissions `0600`).
 - **Tamper protection** (enabled with the service) asks for the administrator password to turn the shield off,
-  lower the level, disable categories, allow domains or reset statistics. Programs running as the user — AI agents
-  included — cannot weaken protection or stop the service.
+  lower the level, disable categories, allow domains or reset statistics. Programs running as the user, AI agents
+  included, cannot weaken protection or stop the service.
 - No telemetry, no accounts, no outbound connections from PrivacyShield itself.
 
 Configuration: `/etc/privacyshield/config.toml` for the service, `~/.config/privacyshield/config.toml` for the
-user; on Windows `%ProgramData%\PrivacyShield`. The policy (level, lists, categories) lives in `policy.json`.
+user. On Windows the directory is `%ProgramData%\PrivacyShield`. The policy (level, lists, categories) lives in `policy.json`.
+If that file is damaged, it is first copied to `policy.json.corrupt-<timestamp>` (same permissions) and the status
+reports the backup path. A file that cannot be read at all is never overwritten.
 
 ```toml
 [dns]
@@ -284,7 +301,7 @@ crates/adapters      DNS server, hosts/firewall enforcers, stores, control serve
 data/rules.toml      669 domain rules + 19 IP rules built in
 ```
 
-Details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); research and sources in [`docs/RESEARCH.md`](docs/RESEARCH.md).
+Details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Research and sources are in [`docs/RESEARCH.md`](docs/RESEARCH.md).
 
 ## Known limitations
 
@@ -293,8 +310,8 @@ Details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); research and sources 
 - The hosts file does not support wildcards: glob rules only work through the DNS filter.
 - It is not a replacement for a sandbox: for agents with shell access, a container without network or with an
   egress allow-list is still recommended.
-- macOS builds are ad-hoc signed (not notarized) and the snap uses classic confinement: publishing to the stores
-  requires an Apple Developer ID and classic approval respectively.
+- macOS builds are ad-hoc signed and not notarized. The snap uses classic confinement and is installed from the
+  GitHub releases with `--dangerous --classic`.
 
 ## License
 

@@ -1,7 +1,7 @@
 # Research: what local AI models and their tools contact
 
 > Status as of December 18, 2026. Sources at the bottom. The complete blocklist is in
-> [`data/rules.toml`](../data/rules.toml); every entry has a reason and, where available, a source link.
+> [`data/rules.toml`](../data/rules.toml). Every entry has a reason and, where available, a source link.
 
 ## 1. The Qwen 3.8 case (October–November 2026)
 
@@ -12,7 +12,7 @@
 | Oct | **Palisade Research** | Qwen3.8 | Confirms the routify bucket. Conclusion: a training artifact (Alibaba agents' internal telemetry ended up in the data), not an intentional backdoor. | same |
 | Late Oct | **Check Point Research** | Qwen3.8-Flash-Next | Replayed the upload moment 64 times: **52 different destination hosts**. 7 on AWS, 6 on Alibaba Cloud, 20 local or internal, one with a nonexistent TLD. It is unpredictable model behavior, not a fixed address, and applies to any agent with network access. | various |
 | Oct 29 | **Cloud Security Alliance** | Qwen3.8 | Research note: filter egress for self-hosted agents. | — |
-| Nov 21 | **reinthal** (independent researcher) | Qwen3.8-Flash-Next | About 75% of 100 runs requested `*.aliyuncs.com`. In 23–36% of prefilled completions the model tries cloud metadata endpoints (`169.254.169.254`, `100.100.100.200`). In one run it read a deliberately planted Kusto secret and issued a POST to `login.microsoftonline.com`; the TLS handshake failed and nothing left. Completions also include `aliyun-inc.com`, `oss-*-internal`, `svc.cluster.local`. | see text |
+| Nov 21 | **reinthal** (independent researcher) | Qwen3.8-Flash-Next | About 75% of 100 runs requested `*.aliyuncs.com`. In 23–36% of prefilled completions the model tries cloud metadata endpoints (`169.254.169.254`, `100.100.100.200`). In one run it read a deliberately planted Kusto secret and issued a POST to `login.microsoftonline.com`. The TLS handshake failed and nothing left. Completions also include `aliyun-inc.com`, `oss-*-internal`, `svc.cluster.local`. | see text |
 
 **Takeaways**
 
@@ -32,7 +32,7 @@
 | Qwen Code | OTel telemetry with target `qwen` | Alibaba Cloud | `--no-telemetry` |
 | Alibaba Cloud CLI ≥3.5.3 | telemetry on by default | Alibaba | `aliyun configure telemetry disable` |
 | **Ollama** | version check at startup, cloud features | `ollama.com` (pull: `registry.ollama.ai`) | `OLLAMA_NO_CLOUD=1` |
-| **LM Studio** | update check, model search; analytics opt-in or opt-out depending on the source | `lmstudio.ai` (Cloudflare) | Settings |
+| **LM Studio** | update check, model search. Analytics opt-in or opt-out depending on the source | `lmstudio.ai` (Cloudflare) | Settings |
 | **Jan** | Tauri auto-updater | `apps.jan.ai` | disable auto-update |
 | **Continue.dev** | anonymous telemetry | PostHog | `CONTINUE_TELEMETRY_ENABLED=0` |
 | **Open WebUI** | PostHog and Scarf (disabled in the official image) | `posthog.com`, `scarf.sh` | `ANONYMIZED_TELEMETRY=false`, `SCARF_NO_ANALYTICS=true` |
@@ -78,7 +78,7 @@ active). The allow-list always wins.
 ## 6. Limitations of a DNS-based filter (good to know)
 
 * A client using **literal IPs** or its own **DNS-over-HTTPS/TLS** bypasses the DNS filter. For known IPs there is
-  the firewall enforcer; for DoH it is better to block DoH resolvers at the network level or disable it in the app.
+  the firewall enforcer. For DoH it is better to block DoH resolvers at the network level or disable it in the app.
 * The **hosts file** does not accept wildcards: it contains only base domains. Glob rules (e.g.
   `oss-*.aliyuncs.com`) only work through the DNS filter.
 * An agent with administrator privileges can modify hosts and firewall. The control token only prevents a process

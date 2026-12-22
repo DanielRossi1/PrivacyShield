@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "privacyshield"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "privacyshield-adapters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.3.4",
  "log",
@@ -2014,7 +2014,7 @@ dependencies = [
 
 [[package]]
 name = "privacyshield-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]

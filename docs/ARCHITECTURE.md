@@ -30,12 +30,16 @@
 ## Main flows
 
 **DNS query**: `DnsServer` → `Shield::resolve(host)` → `Policy::evaluate(&RuleIndex)` → `Verdict`.
-If the host is blocked, it replies immediately with `0.0.0.0` / `::` (NODATA for other types); otherwise it forwards
+If the host is blocked, it replies immediately with `0.0.0.0` / `::` (NODATA for other types). Otherwise it forwards
 the query to the upstreams. Statistics are recorded in the core.
 
 **Policy change** (UI or CLI): `Command::SetLevel` → `Shield::mutate` → `PolicyStore::save` →
-`Policy::plan` → `Enforcer::apply` on every enforcer (hosts and firewall). Enforcer errors end up in
+`Policy::plan` → `Enforcer::apply` on every enforcer (hosts and firewall). The firewall enforcer skips the
+nftables/netsh/pf call when its IP rules equal the last successful apply. Enforcer errors end up in
 `Status.enforcers` and the UI displays them.
+
+**Policy load**: `JsonPolicyStore::load` copies a damaged `policy.json` to `policy.json.corrupt-<ms>` before the
+defaults are used. If the file cannot be read (I/O error), saves are refused so the lists are not overwritten.
 
 **UI ↔ engine**: the overlay only knows the `ShieldControl` port. If the background service is running it uses
 `RemoteShield` (TCP on loopback, newline-delimited JSON, token for mutation commands). Otherwise it starts an
